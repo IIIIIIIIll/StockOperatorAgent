@@ -3,7 +3,7 @@
   "name": "axiomatic-design-remediation",
   "title": "Axiomatic design remediation",
   "description": "",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -19,14 +19,12 @@
   "pr_url": null,
   "subtasks": [],
   "children": [
-    "11-26-adjclose-loud-degradation",
-    "11-26-expert-keys-from-roles",
     "11-26-storelike-required-diagnostics",
     "11-26-cluster-b-seams",
     "11-26-collapse-apply-functions"
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "2/5 children done (adjclose-loud-degradation 7c37f3d, expert-keys-from-roles 16c333e). Register items 2-6 open; see prd.md notes.",
   "meta": {}
 }
