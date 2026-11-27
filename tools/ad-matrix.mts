@@ -1,0 +1,140 @@
+// 公理化设计矩阵的可三角化判定(可复跑)。
+//
+// 用途:docs/axiomatic-design-2026-11-27.md 的核心结构结论 —— "这个设计是 coupled,
+// 不存在任何 DP 调整顺序能让矩阵变成三角" —— 不再是散文论证,而是这个脚本的输出。
+//
+// 判定规则(AD 标准形):
+//   - 列 = DP(可自由重排 = 决定调整顺序),行 = FR(可自由重排 = 满足顺序);
+//   - 行放在位置 i 当且仅当它用到的**所有** DP 都在位置 ≤ i(即 m(行) ≤ i,m = 该行
+//     DP 集合里的最大列位置);
+//   - 位置 1..N 互不相同,每个 FR 占一个。
+// 给定列序后,把各行按 m 升序贪心塞进最早可用位置对"单位任务 + 释放时刻"是最优的,
+// 因此枚举 9! 个列序即可穷尽判定。
+//
+// 运行:npx tsx tools/ad-matrix.mts   或   node --experimental-strip-types tools/ad-matrix.mts
+export interface DesignMatrix {
+  /** FR 名 → 它依赖的 DP 编号集合(1..DP 个数)。 */
+  readonly rows: Readonly<Record<string, readonly number[]>>;
+  readonly dpCount: number;
+}
+
+export const MATRIX_2026_11_27: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 5, 7, 8],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6, 7],
+    FR8: [5, 7, 8],
+    FR9: [3, 4, 5, 7, 8, 9],
+  },
+};
+
+/** 2026-11-26 版的矩阵,留着做对照(证明"漏了 6 个格子"不改变 coupled 结论)。 */
+export const MATRIX_2026_11_26: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 5, 7],
+    FR5: [4, 5, 6],
+    FR6: [5, 6],
+    FR7: [5, 6, 7],
+    FR8: [5, 7, 8],
+    FR9: [5, 7, 9],
+  },
+};
+
+function* permutations(n: number): Generator<number[]> {
+  const arr = Array.from({ length: n }, (_, i) => i + 1);
+  const out: number[] = [];
+  const used = new Array<boolean>(n + 1).fill(false);
+  function* walk(): Generator<number[]> {
+    if (out.length === n) {
+      yield [...out];
+      return;
+    }
+    for (const v of arr) {
+      if (used[v]) continue;
+      used[v] = true;
+      out.push(v);
+      yield* walk();
+      out.pop();
+      used[v] = false;
+    }
+  }
+  yield* walk();
+}
+
+/** 某个列序下,行能否全部塞进 1..dpCount 的位置。 */
+function fitsUnderOrder(matrix: DesignMatrix, order: readonly number[]): boolean {
+  const pos = new Map<number, number>();
+  order.forEach((dp, i) => pos.set(dp, i + 1));
+  const releaseTimes = Object.values(matrix.rows)
+    .map((dps) => Math.max(...dps.map((dp) => pos.get(dp) ?? Number.POSITIVE_INFINITY)))
+    .sort((a, b) => a - b);
+  let slot = 1;
+  for (const release of releaseTimes) {
+    while (slot < release) slot += 1;
+    if (slot > matrix.dpCount) return false;
+    slot += 1;
+  }
+  return true;
+}
+
+/** 返回一个可行的 DP 顺序;不可三角化 → null。 */
+export function findTriangularOrder(matrix: DesignMatrix): number[] | null {
+  for (const order of permutations(matrix.dpCount)) {
+    if (fitsUnderOrder(matrix, order)) return order;
+  }
+  return null;
+}
+
+/** 数格子:总 X 数 / 满矩阵。 */
+export function density(matrix: DesignMatrix): { cells: number; total: number; pct: number } {
+  const cells = Object.values(matrix.rows).reduce((n, dps) => n + dps.length, 0);
+  const total = Object.keys(matrix.rows).length * matrix.dpCount;
+  return { cells, total, pct: (cells / total) * 100 };
+}
+
+/** 最小不可三角化核心:最小的 FR 子集,单独拿出来也无法三角化。
+ *  作用是给出一个可核对的"阻塞证书",而不是只说"搜索失败"。 */
+export function minimalObstruction(matrix: DesignMatrix): string[] | null {
+  const names = Object.keys(matrix.rows);
+  const subsets = (k: number, start = 0, acc: string[] = []): string[][] => {
+    if (acc.length === k) return [[...acc]];
+    const out: string[][] = [];
+    for (let i = start; i < names.length; i++) {
+      acc.push(names[i]);
+      out.push(...subsets(k, i + 1, acc));
+      acc.pop();
+    }
+    return out;
+  };
+  for (let k = 1; k <= names.length; k++) {
+    for (const subset of subsets(k)) {
+      const sub: Record<string, readonly number[]> = {};
+      for (const n of subset) sub[n] = matrix.rows[n];
+      if (findTriangularOrder({ rows: sub, dpCount: matrix.dpCount }) === null) return subset;
+    }
+  }
+  return null;
+}
+
+if (process.argv[1]?.endsWith('ad-matrix.mts')) {
+  for (const [label, matrix] of [
+    ['2026-11-27', MATRIX_2026_11_27],
+    ['2026-11-26', MATRIX_2026_11_26],
+  ] as const) {
+    const d = density(matrix);
+    const order = findTriangularOrder(matrix);
+    console.error(
+      `${label}: ${d.cells}/${d.total} = ${d.pct.toFixed(1)}%  可三角化=${order !== null}${order ? ` 列序=${order.join(',')}` : ''}`,
+    );
+    if (!order) console.error(`  最小阻塞核心: ${minimalObstruction(matrix)?.join(' + ')}`);
+  }
+}
