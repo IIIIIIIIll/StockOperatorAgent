@@ -3,6 +3,7 @@ description: LLM agent 编排与工具循环(agents/committee/toolLoop/llm/promp
 paths:
   - src/agents.ts
   - src/committee.ts
+  - src/roleSpecs.ts
   - src/toolLoop.ts
   - src/llm.ts
   - src/prompt.ts

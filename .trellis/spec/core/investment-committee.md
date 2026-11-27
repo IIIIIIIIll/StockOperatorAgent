@@ -2,6 +2,7 @@
 description: 投资委员会(TS) — 注册表驱动图装配、8 节点 4 阶段、buildStockInformation 组装、events.run 入口
 paths:
   - src/committee.ts
+  - src/roleSpecs.ts
   - src/pipeline.ts
   - src/events.ts
   - src/billionsTools.ts
