@@ -157,7 +157,7 @@ async function collectCn(store: Store, runner: PipelineRunner, ticker: string, c
 /** 港美股链路:Yahoo 直连(chart 候选试探 + quoteSummary + 合成 + 入库;
  *  跳过 F10/TdxClient 分支;putStock 等由 applyYahooCollectedToStore 处理)。
  *  SOA_COLLECT_ONLY → 摘要打印 + report.json 后退出;未设 → 全链(LLM 三键必需)。 */
-async function collectYahoo(store: Store, runner: PipelineRunner, ticker: string, market: Market, collectOnly: boolean): Promise<void> {
+async function collectYahoo(store: Store, runner: PipelineRunner, ticker: string, market: Exclude<Market, 'cn'>, collectOnly: boolean): Promise<void> {
   // cookieProvider 传 getter + 失效钩子(C3 方案 B′,无预取):缓存空/吊销 →
   // YahooClient 自身 fc 请求状态码无关解析(fc.yahoo.com 实测 404 亦回 A3)。
   const client = new YahooClient(undefined, getCachedA3, invalidateA3Cache);
@@ -222,8 +222,14 @@ async function main(): Promise<void> {
 // 占位 LLM(无三键时):按 system 消息返回角色标记报告,让图跑通
 import { AIMessage } from '@langchain/core/messages';
 
-function stubLlm(): unknown {
-  const fn = async (payload: unknown) => {
+/** 探针占位 LLM 的最小面:`invoke` 既是可调用体也是方法(LlmLike 两种调用形态)。
+ *  用交集类型而不是 `as unknown as` 断言 —— 类型就是真实形状,不需撒谎。 */
+type ProbeLlm = ((payload: unknown) => Promise<AIMessage>) & {
+  invoke: (payload: unknown) => Promise<AIMessage>;
+};
+
+function stubLlm(): ProbeLlm {
+  const call = async (payload: unknown): Promise<AIMessage> => {
     const list = Array.isArray(payload)
       ? (payload as Array<{ _getType?: () => string; content?: unknown }>)
       : (((payload as { messages?: Array<{ _getType?: () => string; content?: unknown }> }).messages) ?? []);
@@ -232,8 +238,8 @@ function stubLlm(): unknown {
     const tag = ['基本面', '趋势', '指标', '信息', '看涨', '看空', '投资经理'].find((p) => text.includes(p)) ?? '占位';
     return new AIMessage({ content: `[${tag}占位报告] 本环境未配置 LLM_API_KEY/LLM_MODEL/LLM_BASE_URL,数据链验证模式。` });
   };
-  (fn as unknown as { invoke: unknown }).invoke = fn;
-  return fn;
+  // Object.assign 而非断言:同一函数的两种调用形态(invoke(payload) / 直接调)
+  return Object.assign(call, { invoke: call });
 }
 
 main().catch((err) => {

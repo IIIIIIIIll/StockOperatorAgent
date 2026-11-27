@@ -19,7 +19,7 @@ const PROXY_COLLECT_TIMEOUT_MS = 60_000;
 /** 采集目标 → 市场:HK 存储形('.HK' 后缀,剥后缀按数字判)或 1-5 位数字输入 →
  *  hk;字母 ticker(AAPL/BRK.B/BF-B)→ us;其余(CN 代码等)抛错——代理 gate
  *  保证只进 hk/us,此处兜底防接线遗漏(可定位)。 */
-export function yahooMarketOfTicker(ticker: string): Market {
+export function yahooMarketOfTicker(ticker: string): Exclude<Market, 'cn'> {
   const base = /^(\d{1,5})\.HK$/i.exec(ticker)?.[1] ?? ticker;
   const m = detectMarket(base);
   if (m === 'hk' || m === 'us') return m;

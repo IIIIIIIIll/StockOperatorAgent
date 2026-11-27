@@ -23,11 +23,10 @@ import type { StoreLike } from '../store.ts';
 import type { DailyBar, PerformanceReport } from '../store.ts';
 import type { CollectedSnapshot } from '../tdx/quoteClient.ts';
 import type { WebCollectResult } from '../webCollect.ts';
-import { marketToday, marketSessionClosed } from '../gates.ts';
+import { applyCollected } from '../applyCollected.ts';
 import type { Market } from '../market.ts';
 import type { YahooCapital } from './composeYahooOverview.ts';
 import type { YahooProfile } from './composeYahooProfile.ts';
-import { unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../metaKeys.ts';
 
 export interface YahooCollectedPayload {
   ticker: string; // 落库键（Yahoo 符号:'0700.HK'/'AAPL'）
@@ -64,156 +63,31 @@ export function requireYahooStore(): StoreLike {
   return yahooStore;
 }
 
-/** B3 字段级合并:新值无效(NaN/undefined/null/缺失)且旧值有效 → 保留旧值,防
- *  部分字段降级(采集失败/字段缺失)覆盖既有好数据。数值槽 Number.isFinite 校验
- *  (0 合法);字符串槽新值空(null/undefined/'')且旧值非空 → 保留旧值。 */
-function mergeOverview(
-  incoming: Record<string, number | string>,
-  existing: Record<string, unknown> | null | undefined,
-): Record<string, number | string> {
-  const merged: Record<string, number | string> = { ...incoming };
-  if (!existing) return merged;
-  for (const [key, oldValue] of Object.entries(existing)) {
-    if (!isUsableOverviewValue(merged[key]) && isUsableOverviewValue(oldValue)) {
-      merged[key] = oldValue as number | string;
-    }
-  }
-  return merged;
-}
-
-/** overview 槽值是否可用:数值必须有限(0 合法);字符串必须非空;其余类型不可用。 */
-function isUsableOverviewValue(v: unknown): boolean {
-  if (typeof v === 'number') return Number.isFinite(v);
-  if (typeof v === 'string') return v !== '';
-  return false;
-}
-
-/** 读 yahoo-annual: meta 里已有的年度行(非法/缺失 → 空数组,绝不抛)。
- *  仅接受 report_date 为字符串且 fields 为对象的行 —— 与 PerformanceReport 同形。 */
-function readAnnualRows(raw: string | null): PerformanceReport[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: PerformanceReport[] = [];
-    for (const row of parsed) {
-      if (typeof row !== 'object' || row === null) continue;
-      const rec = row as { report_date?: unknown; fields?: unknown };
-      if (typeof rec.report_date !== 'string' || rec.report_date === '') continue;
-      if (typeof rec.fields !== 'object' || rec.fields === null) continue;
-      out.push({ report_date: rec.report_date, fields: rec.fields as Record<string, unknown> });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-/** 代理载荷 → store(putStock overview 槽 / replaceDatas / addPerformanceReports);
- *  返回 run opts 用结果(f10Text 恒 null——Yahoo 链无 F10 文本)。
- *  freshness:skipDaily 时保留既有日K 与 lastDataUpdate,快照/名称/概览仍照常
- *  入库;replaceDatas 内部写末根日期,此处 putStock 覆盖为市场本地今天。 */
+/** 代理载荷 → store(overview 槽 / replaceDatas / addPerformanceReports / meta);
+ *  返回 run opts 用结果(f10Text 恒 null —— Yahoo 链无 F10 文本)。
+ *
+ *  **薄适配器**(§9.2 A4 单一 DP):入库规则全在 src/applyCollected.ts 的
+ *  `applyCollected`(market:'hk'|'us' 分支),含 lastDataUpdate 三条路径、B3 字段级
+ *  合并、FY/季度分流、meta 写入。本函数只翻 payload → YahooApplyInput,签名不变。 */
 export function applyYahooCollectedToStore(
   store: StoreLike,
   payload: YahooCollectedPayload,
-  market: Market,
+  market: Exclude<Market, 'cn'>,
   /** 时钟注入（测试/探针）；缺省取当前时刻。仅用于"是否已收盘"判定。 */
   now: Date = new Date(),
 ): WebCollectResult {
-  const existing = store.getStock(payload.ticker);
-  // "今天"与"是否已收盘"必须来自同一个时刻（注入的 now），否则跨午夜/回放时两者会分叉
-  const today = marketToday(market, now);
-  // 末根是否为"今天但还没收盘"的进行中 bar(见下方 lastDataUpdate 处的注释)
-  const lastBarDate = payload.bars.length ? payload.bars[payload.bars.length - 1]!.date : null;
-  const intradayBar = lastBarDate === today && !marketSessionClosed(market, now);
-  // lastDataUpdate 是 dailyFresh 的唯一依据,三种情形分开写清楚:
-  //   同日跳过 → 维持既有戳;盘中残缺 bar → 不前进(下次仍需重取);其余 → 末根 bar 日期
-  const nextLastDataUpdate = (): string | null => {
-    if (payload.skipDaily) return existing?.lastDataUpdate ?? today;
-    if (intradayBar) return existing?.lastDataUpdate ?? null;
-    // P1(评审 2026-11-21):此处旧实现无条件返回 "今天",于是**盘前采集**
-    // (HK 08:30 / 美股盘前的 22:00 HKT,亚洲时区的常规时段)的末根还是昨天的 bar,
-    // 却盖上了今天的戳 → 当天收盘后的 run 被判 dailyFresh → skipDaily → 当天那根
-    // 完整 bar 永远进不了库,报告变成"今天的价 + 昨天的 MA/RSI"。bars 为空同理。
-    // 语义修正:戳 = 末根 bar 的日期(与 CN 链 replaceDatas 写末根日期的口径一致);
-    // 没有任何 bar 时保留既有戳,绝不凭空盖今天。
-    return lastBarDate ?? (existing?.lastDataUpdate ?? null);
-  };
-  // 全量替换(采集返回全量历史;防 demo 预载数据与真实数据合并混入)。
-  // 同日跳过 → bars 为空:guard 免误清(InMemory replaceDatas 先删后加,空数组会
-  // 清空既有日K——注释同 src/webCollect.ts:51-53)
-  if (payload.bars.length) {
-    store.replaceDatas(payload.ticker, payload.bars);
-  }
-  // B3:字段级合并——降级 payload 不覆盖既有好数据(name 同字符串规则)
-  store.putStock({
+  return applyCollected(store, {
+    market,
     ticker: payload.ticker,
-    name: payload.name || existing?.name || payload.ticker,
-    overview: mergeOverview(payload.overview, existing?.overview),
-    overviewLastUpdate: today,
-    // 同日跳过:保留既有 lastDataUpdate(维持下次跳过判定);否则记市场本地今天
-    // (Yahoo 链 fresh 语义;须在 replaceDatas 之后覆盖其末根日期)
-    // P1-7(评审 2026-11-09):末根就是今天且**尚未收盘** → 那是进行中 bar,
-    // 不能盖今天的戳,否则收盘后的分析按 skipDaily 复用这根残缺 bar 一整天。
-    lastDataUpdate: nextLastDataUpdate(),
-  });
-  // 业绩报告入库(report_date PK 幂等,重复拉取无害;全量拉取 + 幂等,无 F10 门)
-  //
-  // 季度行 → performance_reports(按 report_date 去重);
-  // 年度行 → yahoo-annual: meta —— 港股 Q4 季度行与 FY 行同为 12-31、美股 FY 末日
-  // 也是 Q4 末日,同日两行在 PK 上相撞(旧实现季度行胜 → FY 行静默丢失)。分流的
-  // 好处:季度序列不被年度行污染(QoQ/YoY 基期正确),FY 数据也不丢。
-  if (payload.reports.length) {
-    const seen = new Set<string>();
-    const quarterly: PerformanceReport[] = [];
-    const annual: PerformanceReport[] = [];
-    for (const r of payload.reports) {
-      const isAnnual = r.fields['period_kind'] === 'FY';
-      if (isAnnual) {
-        annual.push(r);
-        continue;
-      }
-      if (seen.has(r.report_date)) continue;
-      seen.add(r.report_date);
-      quarterly.push(r);
-    }
-    if (quarterly.length) store.addPerformanceReports(payload.ticker, quarterly);
-    if (annual.length) {
-      // 同日多行年度(极少)→ 按 report_date 去重,后者作废
-      const byDate = new Map<string, PerformanceReport>();
-      // P2(评审 2026-11-21):与**既有**年度行按 report_date 合并,别整段替换。
-      // quoteSummary 的年度模块是固定 ~4 期窗口,一次降级/截断的 200 响应
-      // (字段缺但整体仍可解析)会把更早的 FY 行永久抹掉,而 pipeline 的年度
-      // 财务块正要读它们。同源的画像槽(:165)早就是「降级不覆盖」口径。
-      for (const old of readAnnualRows(store.getMeta(yahooAnnualKey(payload.ticker)))) {
-        byDate.set(old.report_date, old);
-      }
-      for (const r of annual) byDate.set(r.report_date, r);
-      store.setMeta(
-        yahooAnnualKey(payload.ticker),
-        JSON.stringify([...byDate.values()].sort((a, b) => a.report_date.localeCompare(b.report_date))),
-      );
-    }
-  }
-  // 公司画像/股本写入 meta(hk/us 自己的键,与 CN 的 capital:/f10: 不混用):
-  // 画像降级(null)→ 不覆盖既有画像;股本全 NaN 同样不覆盖。
-  if (payload.profile) {
-    store.setMeta(yahooProfileKey(payload.ticker), JSON.stringify(payload.profile));
-  }
-  if (Number.isFinite(payload.capital.zongguben) || Number.isFinite(payload.capital.liutongguben)) {
-    store.setMeta(yahooCapitalKey(payload.ticker), JSON.stringify(payload.capital));
-  }
-  // 前复权降级标记（§8.1）：有原因 → 写键；已复权 → 写空串清掉旧标记
-  // （StoreLike 无 deleteMeta，空串即“无标记”，pipeline 侧按 falsy 判定）。
-  // skipDaily（payload.unadjusted === undefined）→ 不动既有标记：本次没碰 bars。
-  if (payload.unadjusted !== undefined) {
-    store.setMeta(unadjustedKey(payload.ticker), payload.unadjusted ?? '');
-  }
-  return {
-    ticker: payload.ticker,
-    f10Text: null,
-    snapshot: payload.snapshot,
     name: payload.name,
+    snapshot: payload.snapshot,
+    bars: payload.bars,
+    skipDaily: payload.skipDaily === true,
+    overview: payload.overview,
+    reports: payload.reports,
     capital: payload.capital,
-  };
+    profile: payload.profile,
+    unadjusted: payload.unadjusted,
+    now,
+  });
 }
