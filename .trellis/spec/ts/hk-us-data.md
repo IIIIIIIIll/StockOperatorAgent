@@ -39,9 +39,15 @@ composeYahooOverview(meta, summary, opts?: { firstClose?: number; lastClose?: nu
 composeYahooReports(modules, sharesOutstanding, opts?: { ticker?: string; name?: string; industry?: string })
   → PerformanceReport[];  // fields 键复用 REPORT_COLUMNS；原币原始值（不做 ×10⁴）；QoQ/半年环比经 periods.gapKindOf 门槛(88-93 天 Q / 175-190 天 H)；YoY 上年同季
 
-// src/yahoo/applyYahooCollectedToStore.ts（S3）
-applyYahooCollectedToStore(store, payload: YahooCollectedPayload, market): WebCollectResult;
-// putStock(overview 直存 overview 槽) + replaceDatas(空数组 guard) + addPerformanceReports(PK 幂等)；f10Text 恒 null
+// src/applyCollected.ts（A4 唯一入库入口，2026-11-26 §9.2）
+applyCollected(store, input: ApplyInput): WebCollectResult;
+// ApplyInput 为判别联合：{ market:'cn', f10Text, capitalText } |
+//   { market:'hk'|'us', overview, reports, capital, profile, unadjusted? }
+// market 在且仅在六处分支（lastDataUpdate 三路径 / 概览槽 / name 回退 / 报告来源 / meta 面 / 返回值）
+
+// src/yahoo/applyYahooCollectedToStore.ts（S3，现为薄适配器 → applyCollected）
+applyYahooCollectedToStore(store, payload: YahooCollectedPayload, market: Exclude<Market,'cn'>, now?): WebCollectResult;
+// 只做 payload → YahooApplyInput 翻译；写入规则见 applyCollected。f10Text 恒 null
 // payload.unadjusted?: string | null —— 前复权降级原因；非 null 写 `unadjusted:${ticker}`，null 写空串清标记，字段缺省(skipDaily)不动
 
 // src/adjust.ts（Yahoo 前复权，§8.1 降级留痕）

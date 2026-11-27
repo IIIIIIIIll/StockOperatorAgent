@@ -68,8 +68,14 @@ paths:
 按源传 `skipDaily`/`skipF10` → `/tdx-collect` 查询参数(仅 '1' 生效,缺省不带
 参数 = 全量)→ proxies.cjs 按源跳过(仍拉快照/名称/股本结构节)。
 
-- **部分 fresh 不整体短路**;跳过返回现有数据**不置空**(applyCollectedToStore
-  保留既有日K/lastDataUpdate,同季跳过 F10 时以缓存 `f10:${ticker}` meta 文本
-  顶替,盈利能力块不降级占位);跨日/跨季首次 → 全量路径不变。
+- **部分 fresh 不整体短路**;跳过返回现有数据**不置空**(入库规则在
+  `src/applyCollected.ts` 的 `applyCollected`(market:'cn' 分支),保留既有
+  日K/lastDataUpdate,同季跳过 F10 时以缓存 `f10:${ticker}` meta 文本顶替,
+  盈利能力块不降级占位);跨日/跨季首次 → 全量路径不变。
+- **A4 单一入库入口**(2026-11-26 §9.2):`applyCollectedToStore` 与
+  `applyYahooCollectedToStore` 都降为**薄适配器**(建 `ApplyInput` → 调
+  `applyCollected` → 映射返回值),签名不变。CN 链的两段式写戳顺序
+  (`putStock` → `replaceDatas` → 盘中再 `putStock`)必须在 market:'cn' 分支内
+  逐字保留 —— 那顺序是 `replaceDatas` 写末根日期 + 盘中回写能生效的前提。
 - 采集 freshness 依赖持久化 lastDataUpdate/report_date → 跨会话生效(见
   [stores.md](./stores.md))。
