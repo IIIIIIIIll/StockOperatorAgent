@@ -435,6 +435,12 @@ export class BillionsInformationAnalyst extends AgentNode {
     // 而图要等到第一次 LLM 调用才察觉取消。入口与每段之间各夹一次检查。
     const signal = (this.config as { signal?: AbortSignal } | undefined)?.signal;
     throwIfAborted(signal);
+    // SEARCH/TWITTER 与 FINDB 不是同一个能力（§9.4 子改动 1 结论，2026-11-26）:
+    // 这里两个开关控的是**图内检索**（条目列表 → 【…检索结果】分节，由本角色
+    // 逐条引用）；FINDB 控的是**图前金融问答**（一段自然语言结论 →
+    // app/lib/runner.ts.makeBillionsIntel → pipeline 块 5）。两者只共享亿信
+    // 主闸与 BILLIONS_CAP_FIELD 映射（src/switches.ts 单源）。合并开关会让
+    // 「关掉金融问数」连带关掉信息面素材检索 —— 别为了整齐而并。
     const searchOn = billionsEnabled('SEARCH');
     const twitterOn = billionsEnabled('TWITTER');
     const webOn = webSearchEnabled();

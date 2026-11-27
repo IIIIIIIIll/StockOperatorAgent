@@ -179,8 +179,21 @@ export function buildLlm(cfg: LlmConfig | null, proxyBase?: string): unknown {
 // ─── 亿信/mcp 情报段注入（phase out 能力补齐；预查询一次 → 缓存闭包注入，
 //     buildStockInformation 与 runner.run 双算共享同一文本，不重复触发网络）───
 
-/** 亿信 fin-db 段：查询一次 → 同步闭包。开关关/无 key → undefined（该段不出现，
- *  对齐 Python 空串语义）；查询失败 → 占位文本闭包（不 raise，不污染上下文）。 */
+/** 亿信 fin-db 段：查询一次 → 同步闭包。开关关/无 key → undefined（该段不出现在上下文，
+ *  对齐 Python 空串语义）；查询失败 → 占位文本闭包（不 raise，不污染上下文）。
+ *
+ *  **FINDB 与 SEARCH/TWITTER 不是同一个能力，不得合并开关**（§9.4 子改动 1
+ *  的结论，2026-11-26）：
+ *  - 本函数（FINDB）是**金融问答**：`client.finDb()` 返回一段自然语言结论，
+ *    在**图之前**拼进 pipeline 上下文（`deps.billions`，块 5），消费者是
+ *    `buildStockInformation`；内容不可枚举，只能整段引用。
+ *  - `SEARCH`/`TWITTER`（见 src/agents.ts `_prefetch`）是**检索**：
+ *    `client.search()`/`twitterSearch()` 返回条目列表，在**图内**由信息面分析师
+ *    自己预抓成「【…检索结果】」分节；消费者是那个角色，且能逐条引用。
+ *  两者只共享亿信主闸（`s.billions`）与同一份 `BILLIONS_CAP_FIELD` 映射
+ *  （src/switches.ts —— 开关名称与语义的单源）。若把它们并成一个开关，
+ *  关掉金融问答就会连带关掉信息面素材检索，反之亦然。
+ */
 export async function makeBillionsIntel(
   ticker: string,
   apiKey: string | null,
