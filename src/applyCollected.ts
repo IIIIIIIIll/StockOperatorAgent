@@ -110,6 +110,8 @@ function readAnnualRows(raw: string | null): PerformanceReport[] {
     }
     return out;
   } catch {
+    // 坏 JSON 一律当「没有年度行」:渲染层不能因为一段 meta 损坏就整轮失败。
+    // (从 applyYahooCollectedToStore 搬来,行为不变;写明理由,别读成裸 catch)
     return [];
   }
 }
