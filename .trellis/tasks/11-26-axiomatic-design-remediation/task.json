@@ -3,7 +3,7 @@
   "name": "axiomatic-design-remediation",
   "title": "Axiomatic design remediation",
   "description": "",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,20 +11,16 @@
   "creator": "yh.t",
   "assignee": "yh.t",
   "createdAt": "2026-11-26",
-  "completedAt": null,
+  "completedAt": "2026-11-27",
   "branch": null,
   "base_branch": "master",
   "worktree_path": null,
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [
-    "11-26-storelike-required-diagnostics",
-    "11-26-cluster-b-seams",
-    "11-26-collapse-apply-functions"
-  ],
+  "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "2/5 children done (adjclose-loud-degradation 7c37f3d, expert-keys-from-roles 16c333e). Register items 2-6 open; see prd.md notes.",
+  "notes": "5/5 children archived. 3fb5f61..HEAD: 1105→1120 tests green, both tsconfigs clean, architecture.test.ts untouched. e2e 真跑: web 1155s 7/7 chips, web:hk 1456s all green, 0 exceptions. Register §8.1/§9.1/§9.2/§9.4/§9.5 closed; items 2-6 still open; FR4×DP5 still deferred by design.",
   "meta": {}
 }

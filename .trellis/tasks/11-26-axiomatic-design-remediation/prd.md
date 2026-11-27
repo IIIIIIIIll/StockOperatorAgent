@@ -107,11 +107,23 @@ _(filled during execution — open register items, surprises, spec updates)_
 | # | Item | Status |
 | --- | --- | --- |
 | 1 | adjclose 降级静默 | **closed** by child 1 |
-| 2 | 陈旧概览槽复活为当期 | open — 需 overview 槽加 provenance 字段；与 child 5 文件重叠 |
+| 2 | 陈旧概览槽复活为当期 | open — 需 overview 槽加 provenance 字段；child 5 已把它收进 `applyCollected` 的单一分支（下次只需改一处） |
 | 3 | CN qfq 事件降级为因子 1.0 (`adjust.ts:59-70`) | open — 与 child 1 同文件，留作后续 |
-| 4 | 近似换手率当真实值 (`composeYahooOverview.ts:107-111`) | open — 需一个标记穿过提示词 |
-| 5 | 占位结论当分析师输出 (`agents.ts:186-188`, `:222-223`) | open — 行为决策（降级学科怎么渲染） |
+| 4 | 近似换手率当真实值 (`composeYahooOverview.ts:107-111`) | open — 需一个标记穿过提示词（child 1 已给出可复制范式：meta 键 + 块首行警告）|
+| 5 | 占位结论当分析师输出 (`agents.ts:186-188`, `:222-223`) | open — 行为决策（降级学科怎么渲染）|
 | 6 | 真实票用演示 bar (`runner.ts:71-81`) | open — 未在触发路径；需 demo/real 行判别位 |
+
+### Register sections that closed
+
+- **§8.1**（adjclose 静默降级）/ **§9.3** → child 1
+- **§9.5**（提示词硬编码两处）→ child 2
+- **§9.1 / §6C**（可选持久化诊断面）→ child 3
+- **§9.4 / §6B**（cluster B 三处漂移）→ child 4。其中一处是**判定不合并**：
+  `FINDB`（金融问答，图前注入）与 `SEARCH`/`TWITTER`（图内检索）是两个能力，
+  两处各写注释说明，而不是为了整齐并成一个开关。
+- **§9.2 / §6A**（A4 占两个 DP）→ child 5
+- **FR4 × DP5**（矩阵不能三角化的那一条）仍按设计推迟：`BillionsInformationAnalyst`
+  在图内做上下文获取，要解就得把采集搬进 pipeline —— 2~3 天量级，独立任务。
 
 ### Spec updates landed
 
