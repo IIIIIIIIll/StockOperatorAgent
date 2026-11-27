@@ -71,15 +71,20 @@ export interface StoreLike {
   getPerformanceReports(ticker: string): PerformanceReport[];
   getMeta(key: string): string | null;
   setMeta(key: string, value: string): void;
-  /** 写穿透后端专用诊断(可选):最近一次异步落盘失败,成功写入后清空。
-   *  内存 store 不实现——调用方用可选链读取。 */
-  getLastPersistError?(): string | null;
-  /** 读穿透后端专用诊断(可选):最近一次 hydrate 中被跳过的文件(损坏/不可读),
-   *  与 `getLastPersistError` 对称。null = 全部读取成功。`ready()` 之后才有效。 */
-  getLastLoadError?(): string | null;
-  /** S3-2:等待异步写队列排空(可选)。写穿透 store 实现;调用方在读
-   *  getLastPersistError 前 await 它,否则只能看到「上一次」失败。 */
-  flush?(): Promise<void>;
+  /** 后端就绪(IDB 打开 + hydrate / 文件读回 / 桌面桥拉全量快照)。
+   *  **必选成员**(2026-11-26,§9.1):旧声明里这三个诊断面是可选,**唯一可观察
+   *  效果就是可以让某个后端默默不实现**——DesktopStore 因此把桌面端的保存失败
+   *  永久藏了起来(写穿失败无人上报,重启后数据没了)。同步后端立刻 resolve。 */
+  ready(): Promise<void>;
+  /** 等待异步写队列排空。调用方在读 `getLastPersistError` 前 await 它,
+   *  否则看到的只是「上一次」失败。同步后端立刻 resolve。 */
+  flush(): Promise<void>;
+  /** 最近一次异步落盘失败;成功写入后清空。null = 当前无失败记录。
+   *  同步后端恒 null(它没有失败通道 —— 已知空白,不伪造检测)。 */
+  getLastPersistError(): string | null;
+  /** 最近一次 hydrate 中被跳过的文件(损坏/不可读),与 `getLastPersistError`
+   *  对称。null = 全部读取成功(或该后端无读穿通道)。`ready()` 之后才有效。 */
+  getLastLoadError(): string | null;
 }
 
 export class Store implements StoreLike {
@@ -124,6 +129,18 @@ export class Store implements StoreLike {
 
   close(): void {
     this.db.close();
+  }
+
+  // ─── 持久化诊断面(§9.1 必选成员;SQLite 是同步后端 → 全部平凡实现) ───────
+  // ready/flush 立刻 resolve;两个错误 getter 恒 null —— 同步写要么成功要么抛,
+  // 没有「失败被记录」这个状态。null 是诚实值,不伪造检测。
+  async ready(): Promise<void> {}
+  async flush(): Promise<void> {}
+  getLastPersistError(): string | null {
+    return null;
+  }
+  getLastLoadError(): string | null {
+    return null;
   }
 
   getStock(ticker: string): StockRecord | null {

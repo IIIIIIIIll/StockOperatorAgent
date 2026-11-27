@@ -29,11 +29,6 @@ import demo from '../data/demo.json' with { type: 'json' };
 import type { CapsState } from './settings.ts';
 import { DesktopStore, getBridge } from './desktopBridge.ts';
 
-/** 持久化后端共有的异步面(StoreLike 保持同步契约;ready 由 runner 显式转发)。 */
-interface PersistentStore extends StoreLike {
-  ready(): Promise<void>;
-}
-
 // 平台选择:web 走 IndexedDB;RN 走 expo-file-system 文件后端;Node 桌面壳
 // 经 setStore 注入(见 src/store-node.ts)。判定统一走 detectPlatform(log.ts
 // 单面探针,web→rn→node,跨子契约 4)。
@@ -60,9 +55,12 @@ if (capabilities().isDesktop) {
 // collectYahooForDevice 签名固定,store 经注入面;对齐 setDeviceStore 先例)
 setYahooStore(store);
 
-/** 持久化后端就绪(IndexedDB 打开 + 内存 hydrate / 文件读回)。App 启动链先 await 再加载。 */
+/** 持久化后端就绪(IndexedDB 打开 + 内存 hydrate / 文件读回)。App 启动链先 await 再加载。
+ *  `ready()` 自 2026-11-26 起是 StoreLike 必选成员 —— 旧实现靠本文件内的
+ *  `PersistentStore` 局部类型 + `as` 投射才摸得到它,那种写法让实现在接口之外
+ *  偷偷不必提供该成员(§9.1)。 */
 export function storeReady(): Promise<void> {
-  return (store as PersistentStore).ready();
+  return store.ready();
 }
 
 // 演示数据载入(demo.ticker:250 根日K + 指标 + F10;仅预览/未起 server 时的占位视图)

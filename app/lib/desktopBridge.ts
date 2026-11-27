@@ -73,7 +73,9 @@ export class DesktopStore implements StoreLike {
    *  旧实现只 logError，而 analysisController 的用户可见上报走
    *  `store.getLastPersistError?.()` / `typeof store.flush === 'function'` ——
    *  DesktopStore 两个都没实现，于是**桌面端的保存失败永远不可见**：镜像里已经有
-   *  新 bar、lastDataUpdate 也已推进，freshness 门据此跳过重采，重启后数据没了。 */
+   *  新 bar、lastDataUpdate 也已推进，freshness 门据此跳过重采，重启后数据没了。
+   *  2026-11-26（§9.1）：四个诊断面已升为 StoreLike 必选成员，调用方的可选链与
+   *  `typeof` 探针全部删除 —— 再漏实现一个就是编译错误，不再是运行时静默。 */
   private readonly persistErrors = new Map<string, string>();
 
   constructor(private readonly bridge: SoaDesktopBridge) {}
@@ -82,6 +84,12 @@ export class DesktopStore implements StoreLike {
   getLastPersistError(): string | null {
     if (this.persistErrors.size === 0) return null;
     return [...this.persistErrors.values()].join('；');
+  }
+
+  /** 读侧对偶（§9.1 必选成员）：桥的 storeInit 要么整份快照给出，要么 reject
+   *  （ready 可重试），不存在「部分文件跳过」形态 → 恒 null。null = 无失败记录。 */
+  getLastLoadError(): string | null {
+    return null;
   }
 
   /** S3-2:等待写穿队列排空 —— 调用方在读 getLastPersistError 前 await，

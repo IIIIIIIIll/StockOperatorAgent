@@ -179,9 +179,7 @@ export class IdbStore implements StoreLike {
     for (const [ticker, list] of reportsByTicker) {
       const diskReports = [...list].sort((a, b) => a.report_date.localeCompare(b.report_date));
       const memoryReports = this.reports.get(ticker);
-      if (!memoryReports?.length) {
-        this.reports.set(ticker, diskReports);
-      } else {
+      if (memoryReports?.length) {
         // 业绩报表 PK 幂等追加，无替换语义 → 永远并集，内存胜
         const byDate = new Map<string, PerformanceReport>();
         for (const r of diskReports) byDate.set(r.report_date, r);
@@ -190,6 +188,8 @@ export class IdbStore implements StoreLike {
           ticker,
           [...byDate.values()].sort((a, b) => a.report_date.localeCompare(b.report_date)),
         );
+      } else {
+        this.reports.set(ticker, diskReports);
       }
     }
     const metaRows = (await getAllRows(db, 'meta')) as Array<{ key: string; value: string }>;
@@ -205,6 +205,13 @@ export class IdbStore implements StoreLike {
   getLastPersistError(): string | null {
     if (this.persistErrors.size === 0) return null;
     return [...this.persistErrors.values()].join('；');
+  }
+
+  /** 读侧对偶(§9.1 必选成员):本后端 hydrate 走 IndexedDB 事务,
+   *  单文件损坏概念不存在 —— 打开失败直接抛(ready 可重试),不静默跳过。
+   *  故恒 null:null = 无失败记录,不是「没检测」。 */
+  getLastLoadError(): string | null {
+    return null;
   }
 
   private enqueue(key: string, op: () => Promise<void>): void {

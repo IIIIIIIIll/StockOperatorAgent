@@ -32,13 +32,13 @@ Parent doc: `docs/axiomatic-design-2026-11-26.md` §9.1, §6 cluster C.
 
 ## Acceptance Criteria
 
-- [ ] `StoreLike` has the four required members
-- [ ] Every implementation compiles without adding `?` back
-- [ ] No `getLastPersistError?.` / `getLastLoadError?.` / `typeof store.flush` remains under
+- [x] `StoreLike` has the four required members
+- [x] Every implementation compiles without adding `?` back
+- [x] No `getLastPersistError?.` / `getLastLoadError?.` / `typeof store.flush` remains under
       `app/lib/`
-- [ ] `app/lib/desktopBridge.ts` keeps its P2 fix (`persistErrors` map + `flush`)
-- [ ] `test/store-file.test.ts`, `test/desktopBridge.test.ts` green
-- [ ] `npm test && npm run typecheck` green
+- [x] `app/lib/desktopBridge.ts` keeps its P2 fix (`persistErrors` map + `flush`)
+- [x] `test/store-file.test.ts`, `test/desktopBridge.test.ts` green
+- [x] `npm test && npm run typecheck` green
 
 ## Out of scope
 
@@ -46,3 +46,24 @@ Parent doc: `docs/axiomatic-design-2026-11-26.md` §9.1, §6 cluster C.
   explicitly **not** `StoreLike`; merging them is a separate design question.
 - Backfilling `getLastLoadError` semantics on backends that never had it. Return `null` and
   note the gap; do not invent detection.
+
+## Execution notes
+
+- **The "fails `tsc`" property did not hold for `app/` and now does.** Root `tsconfig.json`
+  includes only `src|test|tools`; `app/**` has its own `app/tsconfig.json`, and
+  `npm run typecheck` ran only the root one. `DesktopStore` — the exact backend that shipped
+  the original defect — was therefore outside the compile gate the PRD relies on. Two fixes:
+  1. `test/store-contract.test.ts` imports `app/lib/desktopBridge.ts`, pulling it into the root
+     program (a test file is in `include`), and asserts all four members exist on each of the
+     five implementations' prototypes (no construction needed).
+  2. `npm run typecheck` now runs both projects: `tsc --noEmit && tsc -p app/tsconfig.json --noEmit`.
+     The app project was already clean; CI (`ci.yml:76`, `release.yml:68`) picks the change up
+     because it calls the script.
+- **Cascade was exactly one site.** Making the members required broke one object literal:
+  the fake `StoreLike` in `test/store-node.test.ts:191`. Four trivial members added there —
+  that break is the feature, not collateral.
+- `IdbStore.getLastLoadError` returns `null`: IndexedDB hydrate is one transaction that either
+  succeeds or throws (and `ready()` retries), so there is no "skipped file" state to report.
+  Same for `DesktopStore` (bridge gives one whole snapshot). Recorded, not invented.
+- Lint fix in `src/store-idb.ts` hydrate: inverted the `if (!memoryReports?.length)` block to
+  the positive form. No behaviour change, reported by the negation-test rule.

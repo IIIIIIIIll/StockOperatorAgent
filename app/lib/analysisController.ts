@@ -681,29 +681,26 @@ export class AnalysisController {
       s.hasDone = true; // D15
       // CR-28 + 评审 S3-2:写穿透是异步的,同步读 getLastPersistError 只能看到
       // 「上一次」失败(该次写还在队列里排)。等队列排空后再读并告知用户;
-      // flush 可选 —— 内存 store 不实现,直接读即可。代际门防陈旧错误写进新一轮。
+      // flush 自 2026-11-26 起是 StoreLike 必选成员(同步后端平凡 resolve),
+      // 旧的可选链/typeof 探针已删 —— 探针当年放跑的就是「后端不实现也不报错」。
       const store = d.store;
       const seqAtDone = this.runSeq;
       // 读侧对偶(§3 未验项):hydrate 跳过过的文件 = 这只股票的本地历史不全,
       // 下一轮采集会把它当新股票整文件重写。与写侧同款「完成了但本地数据有问题」
       // 横幅;写侧错误更紧急,稍后覆盖本条。
-      const loadError = store.getLastLoadError?.();
+      const loadError = store.getLastLoadError();
       if (loadError && this.runSeq === seqAtDone) {
         d.log.error(`本地数据读取失败:${loadError}`);
         s.error = `本地数据部分损坏（已跳过，下次采集可能覆盖该股票历史）：${loadError}`;
       }
       const reportPersistError = (): void => {
-        const persistError = store.getLastPersistError?.();
+        const persistError = store.getLastPersistError();
         if (!persistError || this.runSeq !== seqAtDone) return;
         d.log.error(`本地落盘失败:${persistError}`);
         s.error = `本地保存失败（重启后可能丢失本次结果）：${persistError}`;
         this.notifier.notify();
       };
-      if (typeof store.flush === 'function') {
-        void store.flush().then(reportPersistError, () => {});
-      } else {
-        reportPersistError();
-      }
+      void store.flush().then(reportPersistError, () => {});
     }
     // 看门狗已中止但真实结果仍到达:撤掉「已中止」横幅 —— 否则会同时显示
     // 「✗ 分析已 300 秒…已中止」与完成态(S5-5)。

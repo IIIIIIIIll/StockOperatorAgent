@@ -1,5 +1,5 @@
 ---
-description: 存储契约与持久化(StoreLike 10 方法、四族实现、写穿队列、上次分析缓存、分析历史归档、meta 键单源、runner 启动链)
+description: 存储契约与持久化(StoreLike 10 同步方法 + 4 诊断面、四族实现、写穿队列、上次分析缓存、分析历史归档、meta 键单源、runner 启动链)
 paths:
   - src/store.ts
   - src/store-idb.ts
@@ -16,10 +16,11 @@ paths:
 
 # 存储与持久化(08-14-ts-persistence)
 
-## StoreLike 同步契约(src/store.ts)
+## StoreLike 契约(src/store.ts)
 
-业务层只依赖 `StoreLike` 接口面(**10 个同步方法**;H1 已移除零生产调用者的
-`updateOverview`):
+业务层只依赖 `StoreLike` 接口面(**10 个同步方法 + 4 个持久化诊断面**;H1 已移除
+零生产调用者的 `updateOverview`)。四族实现与 `DesktopStore` 均**必须**实现
+全部 14 个成员 —— 诊断面自 2026-11-26(§9.1)起是必选,不再有 `?`:
 
 ```ts
 export interface StoreLike {
@@ -33,6 +34,11 @@ export interface StoreLike {
   getPerformanceReports(ticker): PerformanceReport[];
   getMeta(key): string | null;
   setMeta(key, value): void;
+  // ─── 持久化诊断面(必选) ───
+  ready(): Promise<void>;              // IDB open + hydrate / 文件读回 / 桌面桥快照
+  flush(): Promise<void>;              // 等写穿队列排空(读错误前必 await)
+  getLastPersistError(): string | null; // 落盘失败;成功写入后清空;null = 无失败
+  getLastLoadError(): string | null;    // hydrate 跳过的文件;null = 全部读到
 }
 ```
 
@@ -40,6 +46,25 @@ export interface StoreLike {
 去重、getDatas/getPerformanceReports 返回副本(勿持引用)。**Store 值 import
 会把 better-sqlite3 拖进 web/RN bundle**——src/app 消费方必须
 `import type { StoreLike }`(architecture 契约 3 强制,测试除外)。
+
+### 为何诊断面必须必选(§9.1,2026-11-26)
+
+可选声明没做任何解耦:5 个实现里 4 个本来就实现。唯一可观察效果是**允许**某个
+后端默默不实现 —— `DesktopStore` 正是如此,于是桌面端的保存失败永远不可见
+(镜像已更新、`lastDataUpdate` 已推进、freshness 门跳过重采、重启后数据没了)。
+必选后,漏实现 = `tsc` 报错。调用侧同步去探针:`app/lib/analysisController.ts`
+不再写 `getLastPersistError?.()` / `typeof store.flush === 'function'`,
+`app/lib/runner.ts` 删掉了只为摸到 `ready()` 而存在的局部 `PersistentStore`
+类型与 `as` 投射。
+
+**同步后端**(`Store`/`InMemoryStore`)四个面全平凡实现:两个 getter 恒 `null`
+——null 是诚实值(它们没有失败通道),不伪造检测。`IdbStore`/`DesktopStore` 的
+`getLastLoadError` 也恒 `null`:它们的 hydrate 要么整份成功、要么直接抛
+(可重试),不存在「跳过单文件」形态。
+
+**回归门**:`test/store-contract.test.ts` 对五个实现的四个成员做原位断言(不需要
+构造实例),并 import `app/lib/desktopBridge.ts` 把该文件拉进根 `tsc` 依赖图 ——
+根 tsconfig 的 include 不含 `app/**`,否则「漏实现就编译失败」在 app 侧不成立。
 
 ## 四族实现与写穿队列
 

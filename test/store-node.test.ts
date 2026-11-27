@@ -203,6 +203,11 @@ describe('runner.setStore ESM live binding', () => {
       getPerformanceReports: () => [],
       getMeta: () => 'fake-meta',
       setMeta() {},
+      // §9.1 起四个诊断面是必选成员:存根也得补上(否则 tsc 不过 —— 这正是目的)
+      ready: async () => {},
+      flush: async () => {},
+      getLastPersistError: () => null,
+      getLastLoadError: () => null,
     };
     setStore(fake);
     try {

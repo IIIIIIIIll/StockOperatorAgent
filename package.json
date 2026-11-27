@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p app/tsconfig.json --noEmit",
     "probe": "node --experimental-transform-types tools/probe.mts",
     "e2e:web": "node tools/web-e2e.mjs",
     "e2e:web:hk": "node tools/web-e2e-hk.mjs",

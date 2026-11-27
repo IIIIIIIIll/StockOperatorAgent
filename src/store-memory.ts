@@ -16,6 +16,18 @@ export class InMemoryStore implements StoreLike {
     this.meta.clear();
   }
 
+  // ─── 持久化诊断面(§9.1 必选成员;纯内存 → 全部平凡实现) ───────────────
+  // 没有异步写队列、没有 hydrate、也没有失败通道,所以两个 getter 恒 null ——
+  // 这是诚实值(null = 无失败记录),不伪造检测。
+  async ready(): Promise<void> {}
+  async flush(): Promise<void> {}
+  getLastPersistError(): string | null {
+    return null;
+  }
+  getLastLoadError(): string | null {
+    return null;
+  }
+
   getStock(ticker: string): StockRecord | null {
     return this.stocks.get(ticker) ?? null;
   }
