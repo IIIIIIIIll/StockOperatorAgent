@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/ts/stores.md", "reason": "StoreLike contract and the four persistence families"}
+{"file": ".trellis/spec/ts/index.md", "reason": "Architecture assertion 1 — node: import whitelist is store-node.ts only"}
+{"file": ".trellis/spec/error-handling.md", "reason": "How persistence failures must be surfaced"}
+{"file": "docs/axiomatic-design-2026-11-26.md", "reason": "§9.1 and §6 cluster C"}

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/ts/agents-tools.md", "reason": "Information analyst prefetch and tool injection"}
+{"file": ".trellis/spec/ts/env-switches.md", "reason": "Capability switch semantics — enabled polarity and lazy reads"}
+{"file": ".trellis/spec/ts/events-streaming.md", "reason": "Abort signal, timeout and retry propagation"}
+{"file": "docs/axiomatic-design-2026-11-26.md", "reason": "§9.4 and §6 cluster B"}

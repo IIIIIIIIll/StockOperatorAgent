@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/core/investment-committee.md", "reason": "Verify role enumeration matches the graph contract"}
+{"file": ".trellis/spec/ts/agents-tools.md", "reason": "Verify prompt assembly still honours the documented contract"}

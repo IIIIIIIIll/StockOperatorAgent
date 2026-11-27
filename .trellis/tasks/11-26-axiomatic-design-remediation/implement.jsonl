@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/index.md", "reason": "Layer routing — which spec governs each child's files"}
+{"file": ".trellis/spec/ts/index.md", "reason": "TS layer contract; the eight architecture assertions every child must keep green"}
+{"file": ".trellis/spec/testing.md", "reason": "Test conventions for the per-child green gate"}
+{"file": "docs/axiomatic-design-2026-11-26.md", "reason": "Source requirement set — §6 clusters, §8 register, §9 ranked actions"}

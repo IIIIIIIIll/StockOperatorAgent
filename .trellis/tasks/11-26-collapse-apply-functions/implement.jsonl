@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/ts/tdx-data.md", "reason": "CN collection chain, qfq and freshness gates"}
+{"file": ".trellis/spec/ts/hk-us-data.md", "reason": "HK/US collection chain and apply semantics"}
+{"file": ".trellis/spec/ts/stores.md", "reason": "Where applied payloads land and how idempotency works"}
+{"file": ".trellis/spec/ts/web-e2e.md", "reason": "How to run and interpret the web/Android e2e gates"}
+{"file": "docs/axiomatic-design-2026-11-26.md", "reason": "§9.2 and §6 cluster A — why A4 must be merged, not tuned"}
