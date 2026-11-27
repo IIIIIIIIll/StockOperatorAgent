@@ -108,6 +108,15 @@ export interface AdjCloseBar {
   adjClose: number | null;
 }
 
+/** 前复权结果 + 降级留痕(§8.1:不复权必须显式,不能只写日志就算完)。
+ *  `adjusted === false` ⇒ `reason` 非空,且 `bars` 是**未复权**原值;下游消费方
+ *  (pipeline 块 1)据此给涨跌幅加降级警告行,禁止当作已复权序列渲染。 */
+export interface AdjustResult {
+  bars: AdjCloseBar[];
+  adjusted: boolean;
+  reason: string | null; // null ⟺ adjusted === true
+}
+
 /**
  * Yahoo chart 的 `indicators.adjclose` → 前复权日K。语义与 CN `qfqAdjust` 对齐:
  * 最新一根 = 原始价,历史按累计分红/拆股因子缩放。
@@ -123,18 +132,21 @@ export interface AdjCloseBar {
  * volume 不缩放:Yahoo 的 volume 已是拆股调整后股数,再乘因子会二次调整。
  *
  * @param bars 按 date 升序的日K(顺序即时间序,内部不重排)
- * @return 同序、同长度;仅 OHLC 被缩放,volume/amount/adjClose 原样
+ * @return 同序、同长度;仅 OHLC 被缩放,volume/amount/adjClose 原样。
+ *   `adjusted` 标记本次是否真的复权过 —— 空序列与「全根因子=1」都算已复权
+ *   (无缺口可用),只有「整条序列拿不到因子」才报 `false`。
  */
-export function qfqAdjustByAdjClose(bars: readonly AdjCloseBar[]): AdjCloseBar[] {
-  if (!bars.length) return [];
+export function qfqAdjustByAdjClose(bars: readonly AdjCloseBar[]): AdjustResult {
+  if (!bars.length) return { bars: [], adjusted: true, reason: null };
   const rawFactor = bars.map((b): number | null => {
     const adj = b.adjClose;
     return adj !== null && Number.isFinite(adj) && adj > 0 && b.close > 0 ? adj / b.close : null;
   });
   if (rawFactor.every((f) => f === null)) {
     // adjclose 全缺(如 5m 盘中K)→ 等价不复权。价格错位风险由调用方承担,须留痕。
-    warn(`qfq(adjclose) 全序列缺 adjclose(${bars.length} 根),本次不做复权`);
-    return bars.map((b) => ({ ...b }));
+    const reason = `全序列缺 adjclose(${bars.length} 根)`;
+    warn(`qfq(adjclose) ${reason},本次不做复权`);
+    return { bars: bars.map((b) => ({ ...b })), adjusted: false, reason };
   }
   // 缺失因子填充:先前向携带(用左侧最近的有效因子);开头部段(无左邻)留
   // NaN 标记,再由后向补齐(用右侧第一个有效因子)—— 两向不能互相覆盖,否则
@@ -159,11 +171,12 @@ export function qfqAdjustByAdjClose(bars: readonly AdjCloseBar[]): AdjCloseBar[]
   }
   const lastFactor = filled.at(-1) ?? NaN;
   if (!Number.isFinite(lastFactor) || lastFactor <= 0) {
-    warn(`qfq(adjclose) 末根因子无效(${lastFactor}),本次不做复权`);
-    return bars.map((b) => ({ ...b }));
+    const reason = `末根归一因子无效(${lastFactor})`;
+    warn(`qfq(adjclose) ${reason},本次不做复权`);
+    return { bars: bars.map((b) => ({ ...b })), adjusted: false, reason };
   }
   const scale = 1 / lastFactor;
-  return bars.map((b, i) => {
+  const adjustedBars = bars.map((b, i) => {
     const f = filled[i];
     const k = f * scale;
     if (!Number.isFinite(k) || k <= 0 || k === 1) return { ...b };
@@ -175,4 +188,5 @@ export function qfqAdjustByAdjClose(bars: readonly AdjCloseBar[]): AdjCloseBar[]
       close: b.close * k,
     };
   });
+  return { bars: adjustedBars, adjusted: true, reason: null };
 }

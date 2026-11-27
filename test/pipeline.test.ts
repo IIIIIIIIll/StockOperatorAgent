@@ -365,4 +365,30 @@ describe('market 分支（S4:turnoverPct/formatStockOutput/trendIndicatorsText/b
     expect(text2).toContain('Dynamic PE: N/A');
     expect(text2).toContain('Pb: N/A');
   });
+
+  it('块 1 前复权降级警:unadjusted: 非空 → 首行警告;空串/无键 → 无警告(CN 逐字节不变)', () => {
+    const store = makeStore();
+    store.addDatas('0700.HK', [
+      { date: '2026-08-06', open: 370, close: 380, high: 382, low: 368, volume: 1_000_000, amount: 3.8e8 },
+    ]);
+    store.putStock({
+      ticker: '0700.HK',
+      name: '腾讯控股',
+      overview: { ticker: '0700.HK', name: '腾讯控股', latest_price: 380, pe_dynamic: 14.8, pb: 3.2 },
+      overviewLastUpdate: '2026-08-09',
+      lastDataUpdate: '2026-08-09',
+    });
+    store.setMeta('unadjusted:0700.HK', '全序列缺 adjclose(2 根)');
+    const text = buildStockInformation('0700.HK', { store, today: '2026-08-09', market: 'hk' });
+    expect(text).toContain('⚠ 复权失败：以下涨跌幅含除权/拆股缺口（全序列缺 adjclose(2 根)）');
+    // 标记不等于丢数据：价格段照常输出（PRD R3：标记而不抑止）
+    expect(text).toContain('Latest price: 380.00');
+    expect(text).toContain('Change Percent:');
+
+    // 已复权时 applyYahooCollectedToStore 写空串清标记 → 无警告
+    store.setMeta('unadjusted:0700.HK', '');
+    expect(buildStockInformation('0700.HK', { store, today: '2026-08-09', market: 'hk' })).not.toContain('复权失败');
+    // CN 链不写该键 → 无警告
+    expect(buildStockInformation('600036', { store, today: '2026-08-09' })).not.toContain('复权失败');
+  });
 });

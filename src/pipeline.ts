@@ -9,7 +9,7 @@ import { parseIndicatorSection } from './f10.ts';
 import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
-import { yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
+import { unadjustedKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
 import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
 import { parseYahooProfile, yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
@@ -286,6 +286,15 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
     ...(market !== 'cn' ? ((store.getStock(ticker)?.overview ?? {}) as OverviewRow) : {}),
   };
   let info = formatStockOutput(ticker, name, overview, bars, reports, deps.capital ?? null, market);
+
+  // 块 1 降级警（§8.1）：Yahoo 链前复权失败时，入库日K 是**未复权**原值，
+  // 拆股/除权缺口会被渲染成真实的「涨跌幅」。①标记而非丢数据：价格段仍照常
+  // 输出（仍是最优可得数据），只把伪造的解读显式抵消。②空串/缺键 = 已复权，
+  // 不输出（CN 链不写该键 → 逐字节不变）。
+  const unadjusted = store.getMeta(unadjustedKey(ticker));
+  if (unadjusted) {
+    info = `⚠ 复权失败：以下涨跌幅含除权/拆股缺口（${unadjusted}）` + '\n' + info;
+  }
 
   // hk/us:Yahoo 画像解析一次，块 1.5（画像文本）与块 3（ROE 回退）共用。
   // CN 恒 null（F10 是 cn 源），不消费（逐字节不变）。

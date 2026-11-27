@@ -37,6 +37,11 @@ export const yahooAnnualKey = (ticker: string): string => `yahoo-annual:${ticker
 /** 每股证券名称 meta 键模板(deviceCollect/webCollect 缓存,quoteClient 读写)。 */
 export const nameKey = (ticker: string): string => `name:${ticker}`;
 
+/** 每股前复权降级原因 meta 键模板(Yahoo 采集链写,pipeline 块 1 读)。
+ *  非空串 ⇒ 该票入库的日K是**未复权**原值,涨跌幅含除权/拆股缺口,须在
+ *  上下文里显式告警(§8.1);空串/缺失 ⇒ 已复权。 */
+export const unadjustedKey = (ticker: string): string => `unadjusted:${ticker}`;
+
 /** 历史归档迁移标记 —— 首次启动把 `soa:last-run` 补成第一条历史(只迁一次;
  *  用户清空历史后不得复活)。历史正文/索引不入 meta(见 app/lib/runArchive.ts)。 */
 export const RUN_HISTORY_MIGRATED_KEY = 'soa:runs-migrated';

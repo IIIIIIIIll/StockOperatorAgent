@@ -42,6 +42,11 @@ composeYahooReports(modules, sharesOutstanding, opts?: { ticker?: string; name?:
 // src/yahoo/applyYahooCollectedToStore.ts（S3）
 applyYahooCollectedToStore(store, payload: YahooCollectedPayload, market): WebCollectResult;
 // putStock(overview 直存 overview 槽) + replaceDatas(空数组 guard) + addPerformanceReports(PK 幂等)；f10Text 恒 null
+// payload.unadjusted?: string | null —— 前复权降级原因；非 null 写 `unadjusted:${ticker}`，null 写空串清标记，字段缺省(skipDaily)不动
+
+// src/adjust.ts（Yahoo 前复权，§8.1 降级留痕）
+interface AdjustResult { bars: AdjCloseBar[]; adjusted: boolean; reason: string | null }  // reason null ⟺ adjusted
+qfqAdjustByAdjClose(bars: readonly AdjCloseBar[]): AdjustResult;
 
 // 采集分派（S3）
 collectYahooViaProxy(ticker, base, opts?): Promise<WebCollectResult>;
@@ -60,6 +65,7 @@ selectCollector(platform: 'web'|'rn', market: Market, webImpls: Record<Market, M
 - **HK 财报模块**：quoteSummary 需 `incomeStatementHistory` + quarterly 三模块共 8 模块（HK 的「季度」在 `incomeStatementHistory` 键下且仅 4 期；三源按 report_date 合并去重）。
 - **mcp 情报**：仅 cn 调用 makeMcpIntel；hk/us 输出占位 `（港股/美股暂无实时市场情报源，跳过）`。
 - **块 1 概览**（hk/us）：以 store 概览槽为准（composeYahooOverview 27 键），**不得**用 CN composeOverview 重算（否则 PE/PB 恒 NaN）；槽缺失回退重算。
+- **前复权降级必须显式**（hk/us，2026-11-26）：`qfqAdjustByAdjClose` 拿不到因子（整条序列 `adjclose` 全缺）→ 返 `adjusted:false` + `reason`，bars **原样**（未复权）入库，同时写 `unadjusted:${ticker}` meta；pipeline 块 1 首行出 `⚠ 复权失败：以下涨跌幅含除权/拆股缺口（<reason>）`。规则：**标记而非抑止** —— 价格段照常输出（仍是最优可得数据），禁把「不复权序列」当已复权渲染（拆股/除权会被画成真实涨跌幅）。CN 链不写该键 → 逐字节不变。单根 `k===1` 不算降级（未拆股/未分红的票因子恒 1）。
 - **web 采集门**：hk/us 必须走 `collectForWeb` market 分派（内部 resolveSkipGates 同日跳过门），不得直连 collectYahooViaProxy 绕过。
 - **单位/货币**：量(手) vs 量(股)（hk/us 体列 `/1e6` M 格式）；turnoverPct：cn `量×10⁴/股本`，hk/us `volume/liutongguben×100`；货币标签 `marketInfo(market).currency`（chartData：cn `亿元`/`元` 逐字节不变，hk `亿HKD`/`HKD`，us `亿USD`/`USD`）。
 - **提示词**：`{market_cycle}` + `{market_rules}` 占位；cn 拼接逐字节不变（market_rules=''）。
@@ -77,6 +83,7 @@ selectCollector(platform: 'web'|'rn', market: Market, webImpls: Record<Market, M
 | chart 失败（网络/5xx） | 抛 → 502，分析中止（核心行情） |
 | quoteSummary/crumb 失败 | warn + 概览降级（chart meta 字段）+ reports 空，**分析继续** |
 | 同日已采集（市场本地今天） | skipDaily → bars 空，保留既有日K/lastDataUpdate |
+| `adjclose` 整条缺失（前复权不可行） | bars 原样入库 + `unadjusted:` meta + 块 1 首行降级警告，**分析继续**（不抛、不清空既有序列） |
 | 报告重叠期 | addPerformanceReports PK 幂等去重 |
 
 ## 5. Good/Base/Bad Cases
@@ -90,7 +97,8 @@ selectCollector(platform: 'web'|'rn', market: Market, webImpls: Record<Market, M
 - `test/market.test.ts`：detect/normalize 全表 + 候选序（含 `09988`→`9988.HK` 首候选）。
 - `test/yahoo.test.ts`：URL/UA、crumb 401 刷新重试、cookieProvider、invalidateA3 钩子自愈（getter 重读 → 新 A3）、overview/reports 映射表（NaN/除零/半年报 QoQ/YoY/空模块/升序）。
 - `test/yahoo-collect.test.ts`：全链入库、crumb 降级、候选试探序、重叠期 PK 去重、skipDaily 保数据、代理 400/CN 拒、`collectForWeb` us 同日门。
-- `test/pipeline.test.ts`：hk 块 1 概览槽（PE/PB 实值 + 槽缺失回退 N/A）。
+- `test/pipeline.test.ts`：hk 块 1 概览槽（PE/PB 实值 + 槽缺失回退 N/A）；块 1 首行前复权降级警告（`unadjusted:` 非空 → 有警告；空串/无键 → 无警告）。
+- `test/hk-us-parity.test.ts`：`qfqAdjustByAdjClose` 的 `adjusted/reason` 四分支（有效 / 全缺 / 空序列 / 全因子=1）。
 - CN 逐字节回归：prompt fixtures、chartData `亿元`/`元`、DataScreen `量(手)`、北交所文案。
 
 ## 7. Wrong vs Correct

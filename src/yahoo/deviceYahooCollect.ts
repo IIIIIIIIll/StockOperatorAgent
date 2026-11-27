@@ -24,7 +24,7 @@
 // 真机直连、Node 探针三端复用同一实现,行为单一来源。
 import type { DailyBar } from '../store.ts';
 import type { CollectedSnapshot } from '../tdx/quoteClient.ts';
-import { qfqAdjustByAdjClose, type AdjCloseBar } from '../adjust.ts';
+import { qfqAdjustByAdjClose, type AdjustResult, type AdjCloseBar } from '../adjust.ts';
 import type { CollectSkipOpts, WebCollectResult } from '../webCollect.ts';
 import {
   YahooClient,
@@ -217,7 +217,7 @@ async function fetchChartWindow(symbol: string, period1: number, period2: number
  *  降级为月K,实测 0700.HK/AAPL 均如此):窗口响应合并 → 按 date 去重 → 升序
  *  → **前复权**(qfqAdjustByAdjClose:Yahoo adjclose 含现金分红与拆股)。
  *  firstTradeDateSec 缺失 → 回退 50 年窗口(数据缺失兜底,不阻断)。 */
-async function fetchFullDailyBars(symbol: string, firstTradeDateSec: number): Promise<DailyBar[]> {
+async function fetchFullDailyBars(symbol: string, firstTradeDateSec: number): Promise<AdjustResult> {
   const nowSec = Math.floor(Date.now() / 1000);
   const first = Number.isFinite(firstTradeDateSec)
     ? firstTradeDateSec - 86_400 // 含首日
@@ -235,7 +235,7 @@ async function fetchFullDailyBars(symbol: string, firstTradeDateSec: number): Pr
   for (const b of all) byDate.set(b.date, b);
   const sorted = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   // 前复权在入库前完成(与 CN applyQfq 同位置同语义):store 里的日K即复权序列,
-  // 指标/图表/store 三处不再各自复权。
+  // 指标/图表/store 三处不再各自复权。降级标志随结果上抛(§8.1:不复权不得静默)。
   return qfqAdjustByAdjClose(sorted);
 }
 
@@ -435,12 +435,16 @@ export async function collectYahooPayload(
   // 并行取；失败→空 Map→保留 volume×价格 近似（degrade don't raise）。
   let bars: DailyBar[] = [];
   let todayAmount: number | undefined;
+  // 前复权降级原因(§8.1):非 null ⇒ 本次入库的 bars 是未复权原值,须随 payload
+  // 落到 unadjusted: meta,pipeline 块 1 再显式警。skipDaily → bars 未动,不算降级。
+  let unadjustedReason: string | null = null;
   if (!skipDaily) {
-    const [rawBars, amountByDate] = await Promise.all([
+    const [adjust, amountByDate] = await Promise.all([
       fetchFullDailyBars(symbol, typeof firstTradeDate === 'number' ? firstTradeDate : NaN),
       fetchAmountByDate(marketOf, symbol),
     ]);
-    bars = mergeAmounts(rawBars, amountByDate);
+    unadjustedReason = adjust.adjusted ? null : adjust.reason;
+    bars = mergeAmounts(adjust.bars, amountByDate);
     const todayKey = marketToday(marketOf);
     const lastBar = bars.at(-1);
     // 与 CN 同语义：只当末根是「今天」时才把当日成交额抬到概览
@@ -522,6 +526,7 @@ export async function collectYahooPayload(
     profile,
     capital,
     skipDaily,
+    unadjusted: unadjustedReason,
   };
 }
 

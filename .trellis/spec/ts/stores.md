@@ -96,7 +96,9 @@ Tab/最终决策/采集数据 ticker 与股票信息/角色 chips(经理角色�
 ## 常量/键名单源(08-16-audit-remediation)
 
 meta 键与模板集中在 `src/metaKeys.ts`(`DEMO_F10_KEY`/`f10Key`/`capitalKey`/
-`DEMO_TICKER`;LAST_RUN_KEY 仍属 lastRun.ts 单点,不重复导出)。禁止裸字面量
+`yahooCapitalKey`/`yahooProfileKey`/`yahooAnnualKey`/`nameKey`/`unadjustedKey`;
+`unadjustedKey(ticker)` 存前复权降级原因,空串=已复权;
+`DEMO_TICKER`;LAST_RUN_KEY 仍属 lastRun.ts 单点,不重复导出)。禁裸字面量
 meta 键与 '600036' 硬编码(architecture 契约 5)。
 
 ## Node 侧接线

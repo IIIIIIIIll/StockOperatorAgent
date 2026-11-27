@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/ts/hk-us-data.md", "reason": "qfq/adjclose adjustment contract on the HK/US chain"}
+{"file": ".trellis/spec/ts/tdx-data.md", "reason": "CN xdxr/qfq path must stay untouched — this child is HK/US only"}
+{"file": ".trellis/spec/logging.md", "reason": "warn must go through src/log.ts; single log outlet"}
+{"file": "docs/axiomatic-design-2026-11-26.md", "reason": "§8.1 silent-wrong-number register entry being closed"}

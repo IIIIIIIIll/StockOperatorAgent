@@ -27,7 +27,7 @@ import { marketToday, marketSessionClosed } from '../gates.ts';
 import type { Market } from '../market.ts';
 import type { YahooCapital } from './composeYahooOverview.ts';
 import type { YahooProfile } from './composeYahooProfile.ts';
-import { yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../metaKeys.ts';
+import { unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../metaKeys.ts';
 
 export interface YahooCollectedPayload {
   ticker: string; // 落库键（Yahoo 符号:'0700.HK'/'AAPL'）
@@ -41,6 +41,10 @@ export interface YahooCollectedPayload {
   profile: YahooProfile | null;
   /** 同日跳过日K（S3 freshness 接线）：bars 为空且不得清空既有日K/lastDataUpdate。 */
   skipDaily?: boolean;
+  /** 前复权降级原因（§8.1）：非 null ⇒ bars 为**未复权**原值，写入
+   *  `unadjusted:` meta，由 pipeline 块 1 显式警；null ⇒ 已复权，清除旧标记。
+   *  skipDaily 时为 null（bars 未更新，不改既有标记语义）。 */
+  unadjusted?: string | null;
   /** 股本（股）：composeYahooOverview 的 capital；缺失 → NaN 字段。 */
   capital: YahooCapital;
 }
@@ -198,6 +202,12 @@ export function applyYahooCollectedToStore(
   }
   if (Number.isFinite(payload.capital.zongguben) || Number.isFinite(payload.capital.liutongguben)) {
     store.setMeta(yahooCapitalKey(payload.ticker), JSON.stringify(payload.capital));
+  }
+  // 前复权降级标记（§8.1）：有原因 → 写键；已复权 → 写空串清掉旧标记
+  // （StoreLike 无 deleteMeta，空串即“无标记”，pipeline 侧按 falsy 判定）。
+  // skipDaily（payload.unadjusted === undefined）→ 不动既有标记：本次没碰 bars。
+  if (payload.unadjusted !== undefined) {
+    store.setMeta(unadjustedKey(payload.ticker), payload.unadjusted ?? '');
   }
   return {
     ticker: payload.ticker,

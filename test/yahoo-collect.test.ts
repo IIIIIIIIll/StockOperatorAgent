@@ -966,6 +966,21 @@ describe('applyYahooCollectedToStore B3:字段级合并(降级不覆盖既有好
     };
   }
 
+  it('前复权降级标记:unadjusted 写/清/缺省不动(§8.1)', () => {
+    const store = new InMemoryStore();
+    const base = payload({ latest_price: 400 });
+    // 未复权 → 写原因
+    applyYahooCollectedToStore(store, { ...base, unadjusted: '全序列缺 adjclose(2 根)' }, 'hk');
+    expect(store.getMeta('unadjusted:0700.HK')).toBe('全序列缺 adjclose(2 根)');
+    // 已复权 → 写空串清掉旧标记(StoreLike 无 deleteMeta)
+    applyYahooCollectedToStore(store, { ...base, unadjusted: null }, 'hk');
+    expect(store.getMeta('unadjusted:0700.HK')).toBe('');
+    // 字段缺省(skipDaily:本次未碰 bars)→ 不得抹掉既有标记
+    applyYahooCollectedToStore(store, { ...base, unadjusted: '旧原因' }, 'hk');
+    applyYahooCollectedToStore(store, base, 'hk');
+    expect(store.getMeta('unadjusted:0700.HK')).toBe('旧原因');
+  });
+
   it('NaN/空串 payload 不覆盖数值齐全旧槽(逐字段保留),name 同规则', () => {
     const store = new InMemoryStore();
     seedStock(store, {

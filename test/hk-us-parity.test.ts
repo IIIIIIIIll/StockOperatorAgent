@@ -19,21 +19,24 @@ describe('qfqAdjustByAdjClose(Yahoo 前复权)', () => {
       bar('2026-01-06', 11, 11),
       bar('2026-01-07', 12, 12),
     ]);
-    expect(out.map((b) => b.close)).toEqual([5, 11, 12]);
-    expect(out[0]!.open).toBe(5);
-    expect(out[0]!.high).toBe(5);
-    expect(out[0]!.low).toBe(5);
+    expect(out.bars.map((b) => b.close)).toEqual([5, 11, 12]);
+    expect(out.bars[0]!.open).toBe(5);
+    expect(out.bars[0]!.high).toBe(5);
+    expect(out.bars[0]!.low).toBe(5);
+    expect(out.adjusted).toBe(true);
+    expect(out.reason).toBeNull();
   });
 
   it('整体归一到最后一根(adjclose 与 close 基期不一致时仍成立)', () => {
     // 因子 [1, 2, 2] → 除以末因子 2 → [0.5, 1, 1]
     const out = qfqAdjustByAdjClose([bar('a', 10, 10), bar('b', 11, 22), bar('c', 12, 24)]);
-    expect(out.map((b) => b.close)).toEqual([5, 11, 12]);
+    expect(out.bars.map((b) => b.close)).toEqual([5, 11, 12]);
+    expect(out.adjusted).toBe(true);
   });
 
   it('volume/amount 不缩放(Yahoo 成交量已是拆股调整后股数)', () => {
     const out = qfqAdjustByAdjClose([bar('a', 10, 5, 1234)]);
-    expect(out[0]!.volume).toBe(1234);
+    expect(out.bars[0]!.volume).toBe(1234);
   });
 
   it('单根因子缺失 → 取最近有效因子(先前向、再无前值则后向)', () => {
@@ -42,16 +45,37 @@ describe('qfqAdjustByAdjClose(Yahoo 前复权)', () => {
       bar('b', 10, null), // 前向携带 0.5 → 5
       bar('c', 10, 10), // 1.0
     ]);
-    expect(out.map((b) => b.close)).toEqual([5, 5, 10]);
+    expect(out.bars.map((b) => b.close)).toEqual([5, 5, 10]);
+    expect(out.adjusted).toBe(true);
   });
 
-  it('adjClose 全缺失 → 原样返回(等价不复权,不抛)', () => {
+  it('单根因子全为 1(从未拆股/分红)→ 不当作降级', () => {
+    const out = qfqAdjustByAdjClose([bar('a', 10, 10), bar('b', 11, 11)]);
+    expect(out.adjusted).toBe(true);
+    expect(out.reason).toBeNull();
+  });
+
+  it('adjClose 全缺失 → 原样返回且显式标记未复权(§8.1 不静默)', () => {
     const out = qfqAdjustByAdjClose([bar('a', 10, null), bar('b', 11, null)]);
-    expect(out.map((b) => b.close)).toEqual([10, 11]);
+    expect(out.bars.map((b) => b.close)).toEqual([10, 11]);
+    expect(out.adjusted).toBe(false);
+    expect(out.reason).toContain('缺 adjclose');
   });
 
-  it('空数组 → 空数组', () => {
-    expect(qfqAdjustByAdjClose([])).toEqual([]);
+  it('末根缺因子 → 前向携带补齐,不误报降级(末根归一因子恒有效)', () => {
+    // 末根 close=0 → 该根因子 null,由左邻 0.5 前向携带 → 归一因子 0.5(有效)。
+    // 末根「归一因子无效」分支因此实际不可达:every-null 已被前置分支拦下,
+    // 而任一有效因子都会被前向携带到尾部 —— 该分支仅作重构后的防御网。
+    const out = qfqAdjustByAdjClose([bar('a', 10, 5), bar('b', 0, 11)]);
+    expect(out.bars.map((b) => b.close)).toEqual([10, 0]);
+    expect(out.adjusted).toBe(true);
+    expect(out.reason).toBeNull();
+  });
+
+  it('空数组 → 空数组(无缺口可降级)', () => {
+    const out = qfqAdjustByAdjClose([]);
+    expect(out.bars).toEqual([]);
+    expect(out.adjusted).toBe(true);
   });
 });
 
