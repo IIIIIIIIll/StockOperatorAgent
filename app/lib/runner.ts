@@ -198,14 +198,20 @@ export function buildLlm(cfg: LlmConfig | null, proxyBase?: string): unknown {
 export async function makeBillionsIntel(
   ticker: string,
   apiKey: string | null,
+  signal?: AbortSignal,
 ): Promise<((t: string) => string) | undefined> {
   if (!billionsEnabled('FINDB') || !apiKey) return undefined;
+  // §9.4 子改动 3：取消信号直达预查询。旧实现里本函数拿不到信号 —— 用户取消 /
+  // 看门狗到期只作废了代数，这三个预查询照样把请求发出去（白烧额度）。
+  if (signal?.aborted) return undefined;
   // 亿信 CORS:web 端实际 POST 响应无 ACAO 头 → 同源 /billions-proxy 代理;
   // Node/RN 直连零变化(webBillionsFetch 单点判定,见下)。
   const client = new BillionsClient({ apiKey, fetch: webBillionsFetch() ?? undefined });
   let text: string;
   try {
     const data = await client.finDb(`查询${ticker}的最新财务数据和近期行情表现，包括营收、净利润、市盈率等关键指标。`);
+    // 等回来时已经取消 → 丢弃结果，不把陈旧情报注进已作废的那一轮上下文。
+    if (signal?.aborted) return undefined;
     const results = (data?.result ?? []) as Array<{ content?: unknown }>;
     const parts = results
       .filter((item) => item && typeof item === 'object' && item.content)
@@ -224,14 +230,17 @@ export async function makeBillionsIntel(
 export async function makeMcpIntel(
   ticker: string,
   apiKey: string | null,
+  signal?: AbortSignal,
 ): Promise<((t: string) => string) | undefined> {
   if (!apiKey) return undefined;
+  if (signal?.aborted) return undefined; // §9.4:取消后不再发 MCP 查询
   // F2:web 端浏览器直连通达信 MCP 服务器受 CORS 限制 → 经同源 /tdx-mcp
   // 代理(server 端固定目标转发);Node/RN 不传 fetch → 直连,行为零变化。
   // location 读取守卫对齐 collectForWeb 先例(detectPlatform 单面探针)。
   const proxyFetch =
     capabilities().collectViaProxy && location?.origin ? makeProxyMcpFetch(location.origin) : undefined;
   const text = await getMarketIntel(ticker, { apiKey, fetch: proxyFetch });
+  if (signal?.aborted) return undefined; // 回来时已取消 → 丢弃,不注入作废轮次
   return () => text;
 }
 
@@ -241,8 +250,10 @@ export async function makeMcpIntel(
 export async function makeNewsIntel(
   ticker: string,
   market: Market,
+  signal?: AbortSignal,
 ): Promise<((t: string) => string) | undefined> {
   if (market === 'cn') return undefined;
+  if (signal?.aborted) return undefined; // §9.4:取消后不再抓 Google News
   const name = store.getStock(ticker)?.name ?? null;
   const query = newsQueryFor(ticker, name);
   // web 端 news.google.com 受 CORS 限制 → 同源 /news-feed 代理；Node/RN 直连
@@ -250,6 +261,7 @@ export async function makeNewsIntel(
     capabilities().collectViaProxy && location?.origin ? makeProxyNewsFetch(location.origin) : undefined;
   try {
     const items = proxyFetch ? await proxyFetch(query, market) : await fetchGoogleNews(query, market);
+    if (signal?.aborted) return undefined; // 同上:已取消 → 丢弃
     const text = newsIntelText(items, ticker, market);
     return () => text || `（Google News 无 ${ticker} 的近期新闻返回，跳过）`;
   } catch (err) {

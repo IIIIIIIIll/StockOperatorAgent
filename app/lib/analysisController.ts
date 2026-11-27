@@ -146,6 +146,9 @@ export interface AnalysisDeps {
     ticker: string,
     market: Market,
     keys: KeysState,
+    /** 本代取销信号:cancel()/看门狗到期即 abort —— 预查询不得在取消后继续发
+     *  外网请求(§9.4 子改动 3)。实现侧只需「发起前 + 回包后」各查一次。 */
+    signal?: AbortSignal,
   ) => Promise<{ billions?: IntelProvider; mcp?: IntelProvider; news?: IntelProvider }>;
   /** 亿信 client 工厂(key 存在 → new BillionsClient;否则 undefined 零网络)。 */
   readonly makeBillionsClient: (apiKey: string | null) => BillionsClient | undefined;
@@ -174,6 +177,11 @@ export class AnalysisController {
    *  「是否仍是当前代」作用域化 —— 否则被取消/中止的孤儿运行迟到 settle 时会停掉
    *  新一轮的保活与看门狗,把新一轮重新打回 cached 冻结(正是要修的那个假死)。 */
   private runSeq = 0;
+  /** 本代取消信号(§9.4 子改动 3):cancel()/看门狗/新一代启动都会 abort。
+   *  目前只接情报预查询链(fetchIntel → 亿信/mcp/news) —— 那三段是「发了就是
+   *  白烧额度」的外网请求,也是取消后唯一还会继续发请求的路径。
+   *  runner.run 仍走自己的 abort 通道(取消不强行打断 LLM 流,语义不变)。 */
+  private runAbort: AbortController | null = null;
   /** 当前代的事件处理器(构造时只订阅一次,按代分派)。 */
   private runHandler: ((e: PipelineEvent) => void) | null = null;
   /** 看门狗已中止但底层 pipeline 可能仍在跑:此时只接受 done(真跑完的结果不该丢)。 */
@@ -191,6 +199,7 @@ export class AnalysisController {
         const msg = `分析已 ${Math.round(RUN_IDLE_TIMEOUT_MS / 1000)} 秒无任何进展,已中止等待(网络可能在锁屏期间断开)`;
         this.deps.log.error(msg);
         this.timedOut = true;
+        this.runAbort?.abort(); // 同上:看门狗到期 = 本代作废,预查询不再发请求
         // 复位并发守卫,让用户能立即重试(孤儿 pipeline 继续跑,事件由 timedOut 门过滤)
         this.deps.runner.abort?.();
         this.st.error = msg;
@@ -255,6 +264,8 @@ export class AnalysisController {
     // 作废当前代:孤儿运行的迟到事件全部丢弃,其 catch/finally 也不再收尾
     // (runHandler 保留旧代闭包:它的 seq 已不匹配 → 事件自然被丢弃)
     this.runSeq += 1;
+    // 作废本代预查询:已发出的情报请求不再回注,未发出的不再发(§9.4)
+    this.runAbort?.abort();
     // 复位 runner 的并发守卫 —— 否则永不 settle 的运行会让后续 run() 被
     // 「上一次分析仍在进行中」永久拒绝,取消等于什么都没解决
     this.deps.runner.abort?.();
@@ -463,6 +474,10 @@ export class AnalysisController {
     // 新一代:递增代数 + 安装本代处理器。旧代(取消/看门狗中止的孤儿运行)的
     // 事件与 settle 此后一律被代数门丢弃。
     const seq = ++this.runSeq;
+    // 新一代:上一代(若还在世)的取消信号作废 —— 它的预查询不该再往上下文里投
+    this.runAbort?.abort();
+    const runAbort = new AbortController();
+    this.runAbort = runAbort;
     // 查看历史中发起新分析 → 先退出查看态(否则新一轮 events 会与历史正文混写)
     this.closeRun();
     this.runHandler = (e) => {
@@ -565,7 +580,7 @@ export class AnalysisController {
       s.lastRunTicker = nt;
       // 亿信/mcp 情报段(phase out 能力补齐):预查询一次 → 缓存闭包,供
       // buildStockInformation 与 runner.run 双算共享(不重复触发网络)
-      const intel = await d.fetchIntel(nt, m, s.settings.keys);
+      const intel = await d.fetchIntel(nt, m, s.settings.keys, runAbort.signal);
       // 同上:取消后不再进 runner.run(B2:看门狗已中止同理)
       if (this.timedOut || seq !== this.runSeq) return;
       // 同上:intel 预查询也是事件静默段

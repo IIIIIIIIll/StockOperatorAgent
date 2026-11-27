@@ -818,6 +818,36 @@ describe('AnalysisController 运行代数(P0 回归)', () => {
     expect(h.runner.runs).toHaveLength(0); // 没有进 runner.run
     expect(h.snap().running).toBe(false);
   });
+
+  // §9.4 子改动 3:取消信号必须真的到达情报预查询链(它们会发外网请求、烧额度),
+  // 而不是只有参数位。这里在 fetchIntel 内阻塞,断言 cancel() 当场把它撤销。
+  it('情报阶段取消:传给 fetchIntel 的 signal 被 abort,本轮不进 runner.run', async () => {
+    let intelSignal: AbortSignal | undefined;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const h = makeHarness({
+      overrides: {
+        fetchIntel: async (_t, _m, _k, signal) => {
+          intelSignal = signal;
+          entered.resolve();
+          await release.promise;
+          return {};
+        },
+      },
+    });
+    const p = h.ctrl.start('600036', 'cn');
+    await entered.promise;
+    expect(intelSignal).toBeDefined();
+    expect(intelSignal?.aborted).toBe(false);
+
+    h.ctrl.cancel();
+    // 预查询侧只需在「发起前 / 回包后」各查一次 signal(见 test/intel-abort.test.ts)
+    expect(intelSignal?.aborted).toBe(true);
+
+    release.resolve();
+    await p;
+    expect(h.runner.runs).toHaveLength(0); // 作废的一代不得再进 run
+  });
 });
 
 // S2-2(评审 2026-11-08):HK 候选可能解析成另一种代码形式(请求 9988.HK → 命中

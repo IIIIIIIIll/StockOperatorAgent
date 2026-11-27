@@ -4,6 +4,7 @@ paths:
   - src/agents.ts
   - src/committee.ts
   - src/roleSpecs.ts
+  - src/degradation.ts
   - src/toolLoop.ts
   - src/llm.ts
   - src/prompt.ts
@@ -63,6 +64,24 @@ TS 是最终唯一实现,各能力必须有**生产接线点**(防"开关存在�
   工厂透传)→ 分析师构造第 5 参;缺省 → 分析师内部无 key client 回退,
   亿信路径静默关闭、DDG 兜底)。**安全**:key 仅存 client
   私有字段——不落日志、不经服务端代理(浏览器端直连现状,不新增代理路由)。
+- **降级措辞单源**(`src/degradation.ts`,2026-11-26 §9.4):同类失败的文案不得各写
+  一遍。按**失败类别**取构造函数:
+  `sourceFailureText(label,detail)` = `【<label>检索失败】<detail>`;
+  `sourceEmptyText(label)` = `【<label>无返回结果】`;
+  `searchFailureText(detail)` = `（联网搜索失败：<detail>）`;
+  `emptyResultPhrase(subject)` / `queryFailurePhrase(subject)` = `<subject>无返回结果` /
+  `<subject>查询失败`(subject 自带分隔符,如 `'通达信 MCP '` 的尾空格是原文)。
+  改动点:agents 三源/twitter/联网失败占位、webSearch 两处、mcp 两处、
+  app/lib/runner 亿信金融问数。**不进本模块的两类**:「能力未配置」占位
+  (`MCP_NO_KEY_TEXT` 等属各自能力模块,语义是「关」不是「败」)、按市场变化的
+  「本市场无此情报源」注记(pipeline 块 4)。
+- **取消信号到达情报预查询**(2026-11-26 §9.4):`analysisController.start` 每代一个
+  `AbortController`,`cancel()` / 看门狗到期 / 新一代启动即 abort;信号经 deps
+  `fetchIntel(ticker, market, keys, signal)` 透传到 `makeBillionsIntel` /
+  `makeMcpIntel` / `makeNewsIntel`。三个函数只需在**发起前 + 回包后**各查一次
+  `signal.aborted`:发起前命中 → 不发请求;回包后命中 → 丢弃结果,不把陈旧情报
+  注进已作废的那一轮。**已知残留**:在飞请求本身不做 signal 透传(各 client 的
+  fetch 注入面未接 signal),取消只能阻止「还没发」的请求。
 - **mcp 实时情报**:`src/mcp.ts`(`TdxMcpClient`:JSON-RPC 2.0 + tdx-api-key
   + Mcp-Session-Id 透传 + SSE 响应解析取首个 result;`getMarketIntel`:
   TDX_MCP_DISABLED/ENABLED 门控 + 无 key 占位 + 中文摘要 ≤10 行)。**不做

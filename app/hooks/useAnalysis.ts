@@ -151,13 +151,14 @@ export function useAnalysis(): UseAnalysis {
           // hk/us → Yahoo 直连链)。
           return (await selectCollector('rn', m, webImpls))(ticker);
         },
-        fetchIntel: async (nt, m, keys) => {
+        fetchIntel: async (nt, m, keys, signal) => {
           // 亿信/mcp/新闻 预查询(mcp 仅 cn;news 仅 hk/us——cn 块 4 走 TDX MCP,
           // hk/us 块 4 走 Google News RSS。两端互斥,同一次 Promise.all 并发预取)
+          // §9.4:signal 透传 —— 取消/看门狗到期后这三个预查询不得再发外网请求
           const [billions, mcp, news] = await Promise.all([
-            makeBillionsIntel(nt, keys.billionsApiKey),
-            m === 'cn' ? makeMcpIntel(nt, keys.tdxApiKey) : Promise.resolve(undefined),
-            m === 'cn' ? Promise.resolve(undefined) : makeNewsIntel(nt, m),
+            makeBillionsIntel(nt, keys.billionsApiKey, signal),
+            m === 'cn' ? makeMcpIntel(nt, keys.tdxApiKey, signal) : Promise.resolve(undefined),
+            m === 'cn' ? Promise.resolve(undefined) : makeNewsIntel(nt, m, signal),
           ]);
           return { billions, mcp, news };
         },
