@@ -20,6 +20,7 @@ import { billionsEnabled } from './switches.ts';
 import { BillionsClient } from './billionsClient.ts';
 import { error, warn } from './log.ts';
 import { throwIfAborted } from './timeout.ts';
+import { promptRoleSpecs } from './roleSpecs.ts';
 
 export interface LlmLike {
   invoke(payload: unknown, config?: unknown): Promise<{ content: string }>;
@@ -64,9 +65,10 @@ export class AgentNode {
       new MessagesPlaceholder('query'),
     ]);
     // 工具角色由 committee 传 tools;不支持 bindTools 的 LLM(离线测试 stub)→ 跳过绑定
+    let boundLlm = llm;
     if (tools.length && typeof llm.bindTools === 'function') {
       try {
-        llm = llm.bindTools(tools);
+        boundLlm = llm.bindTools(tools);
       } catch (err) {
         // S1-3(评审 2026-11-08):旧实现静默吞掉 —— 工具角色会在无工具状态下跑,
         // 报告看起来正常但缺实时数据。error-handling.md 要求降级前必留日志。
@@ -75,11 +77,11 @@ export class AgentNode {
         );
       }
     }
-    this.boundLlm = llm;
+    this.boundLlm = boundLlm;
     // SAFETY: ChatPromptTemplate.pipe 接受任何 RunnableLike，但其 .pipe 声明
     // 为泛型推断给定类型；langchain 的泛型参数在本仓不需要内部结构，调用方只
     // 通过 Invokable.invoke(messages) 使用，故此处断言不会产生运行时依赖。
-    this.llm = prompt.pipe(llm as unknown as RunnableLike) as unknown as Invokable;
+    this.llm = prompt.pipe(boundLlm as unknown as RunnableLike) as unknown as Invokable;
     this.config = config;
     this.progressUpdater = progressUpdater;
     this.tools = tools;
@@ -189,13 +191,10 @@ export class AgentNode {
     return { messages, [stateKey]: content };
   }
 
-  /** 信息面分析报告条件段：key 缺失 → 空串（查询与 Python 逐字节一致）。 */
+  /** 条件段：该角色报告缺失 → 空串（查询与 Python 逐字节一致）。该段对应
+   *  roleSpecs.ts 里 `omitPromptIfEmpty: true` 的专家（今日 = 信息面）。 */
   infoSection(state: StateLike): string {
-    const section = state['information_analysis'];
-    if (section) {
-      return `\n        信息面分析报告: \n        ${section}\n        `;
-    }
-    return '';
+    return conditionalExpertSection(state);
   }
 
   /** 多/空交易员的 query 主体(R2:442 行与 468 行此前逐字节重复)。
@@ -217,10 +216,29 @@ function expertReport(state: StateLike, key: string): string {
   return String(state[key] ?? '');
 }
 
-/** 三专家报告块(R2 单源:多/空/投资经理三处逐字相同)。逐字节敏感 —— 缩进
- *  与 `\n        \n` 分隔符是提示词的一部分,由 agents-prompt-golden.test.ts 锁死。 */
+/** 无条件专家段（`omitPromptIfEmpty` 缺省/为 false 的角色）。
+ *  段落形 = `"<label>: \n        <报告>"`，段间分隔 = `"\n        \n        "`。 */
+function unconditionalExpertSections(state: StateLike): string[] {
+  return promptRoleSpecs()
+    .filter((spec) => spec.omitPromptIfEmpty !== true)
+    .map((spec) => `${spec.promptLabel}: \n        ${expertReport(state, spec.stateKey)}`);
+}
+
+/** 条件专家段（`omitPromptIfEmpty: true`）：报告缺失 → 整段不出现在提示词。
+ *  首部自带 `"\n        "`，尾部自带 `"\n        "` —— 两处不同调用点（trader 直嵌、
+ *  经理 `\n${info}\n`）都依赖这两个前缀/后缀，不可括平（golden 测试锁死）。 */
+function conditionalExpertSection(state: StateLike): string {
+  const spec = promptRoleSpecs().find((s) => s.omitPromptIfEmpty === true);
+  if (spec === undefined) return '';
+  const section = state[spec.stateKey];
+  return section ? `\n        ${spec.promptLabel}: \n        ${String(section)}\n        ` : '';
+}
+
+/** 无条件专家报告块(R2 单源:多/空/投资经理三处逐字相同)。逐字节敏感 —— 缩进
+ *  与 `\n        \n` 分隔符是提示词的一部分,由 agents-prompt-golden.test.ts 锁死。
+ *  段目与顺序来自 roleSpecs.ts（§9.5:不再手写三固定键）。 */
 function expertReportsBlock(state: StateLike): string {
-  return `基本面报告: \n        ${expertReport(state, 'fundamental_analysis')}\n        \n        趋势报告: \n        ${expertReport(state, 'trend_analysis')}\n        \n        技术指标分析报告: \n        ${expertReport(state, 'technical_indicator_analysis')}`;
+  return unconditionalExpertSections(state).join('\n        \n        ');
 }
 
 /** 系统提示词骨架填充(R2 单源:构造函数与 buildChain 此前逐字重复)。

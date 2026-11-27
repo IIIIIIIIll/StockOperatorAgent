@@ -14,10 +14,16 @@ import {
 import type { BillionsClient } from './billionsClient.ts';
 import type { Market } from './market.ts';
 import { billionsEnabled, getCapabilitySwitches } from './switches.ts';
+import { ROLE_SPECS, type RoleKind, type RoleSpec } from './roleSpecs.ts';
 
 // ─── 角色注册表（对齐 Python Role dataclass） ─────────────────────────────
+// 数据部分（nodeName/kind/stateKey/tabTitle/opinion/reviseNodeName/提示词标签）
+// 在 roleSpecs.ts 单源 —— agents.ts 拼提示词也要这张表，而本模块反向 import
+// 两侧角色类，直接互引会成环（§9.5 解耦）。"
+// 本模块只管 spec 装不下的两样:enabled() 谓词(读 switches,禁模块级求值)与
+// factory(角色类构造器)。
 
-export type RoleKind = 'expert' | 'trader' | 'manager';
+export type { RoleKind };
 
 export interface CommitteeDeps {
   /** 亿信客户端注入（web 端 localStorage key → 信息面分析师预抓三源+twitter）。
@@ -34,15 +40,10 @@ export interface CommitteeDeps {
   roles?: Role[];
 }
 
-export interface Role {
-  nodeName: string;
-  kind: RoleKind;
-  stateKey?: string;
-  tabTitle?: string;
-  opinion?: boolean;
+export interface Role extends RoleSpec {
+  /** 本次运行是否注册该节点（读 switches;每次调用惰性求值）。 */
   enabled: () => boolean;
   factory: AgentFactory;
-  reviseNodeName?: string;
 }
 
 /** 契约公式（implement.md Step 8）：亿信路径（ANALYST 且 SEARCH/TWITTER 至少一者）
@@ -68,15 +69,27 @@ const trader = (cls: new (llm: LlmLike, config: unknown, progress: ProgressUpdat
 const informationAnalyst: AgentFactory = (llm, config, progress, _tools, deps) =>
   new BillionsInformationAnalyst(llm, config, progress, undefined, deps?.billionsClient, deps?.market ?? 'cn');
 
-export const ROLES: Role[] = [
-  { nodeName: 'fundamental_analysis_expert', kind: 'expert', stateKey: 'fundamental_analysis', tabTitle: '基本面分析', enabled: () => true, factory: expert(FundamentalAnalysisExpert) },
-  { nodeName: 'trend_analysis_expert', kind: 'expert', stateKey: 'trend_analysis', tabTitle: '趋势分析', enabled: () => true, factory: expert(TrendAnalysisExpert) },
-  { nodeName: 'technical_indicator_analyst', kind: 'expert', stateKey: 'technical_indicator_analysis', tabTitle: '技术指标分析', enabled: () => true, factory: expert(TechnicalIndicatorAnalyst) },
-  { nodeName: 'information_analyst', kind: 'expert', stateKey: 'information_analysis', tabTitle: '信息面分析', enabled: informationAnalystEnabled, factory: informationAnalyst },
-  { nodeName: 'bullish_trader', kind: 'trader', stateKey: 'bullish_opinions', tabTitle: '看涨观点', opinion: true, enabled: () => true, factory: trader(BullishTrader), reviseNodeName: 'bullish_revise' },
-  { nodeName: 'bearish_trader', kind: 'trader', stateKey: 'bearish_opinions', tabTitle: '看跌观点', opinion: true, enabled: () => true, factory: trader(BearishTrader), reviseNodeName: 'bearish_revise' },
-  { nodeName: 'investment_manager', kind: 'manager', stateKey: 'final_decision', tabTitle: '最终结论', enabled: () => true, factory: trader(InvestmentManager) },
-];
+/** 角色类工厂表（键 = nodeName）。新增角色:roleSpecs.ts 加 spec + 这里加工厂。 */
+const FACTORIES: Record<string, AgentFactory> = {
+  fundamental_analysis_expert: expert(FundamentalAnalysisExpert),
+  trend_analysis_expert: expert(TrendAnalysisExpert),
+  technical_indicator_analyst: expert(TechnicalIndicatorAnalyst),
+  information_analyst: informationAnalyst,
+  bullish_trader: trader(BullishTrader),
+  bearish_trader: trader(BearishTrader),
+  investment_manager: trader(InvestmentManager),
+};
+
+/** enabled() 谓词表（键 = nodeName;缺省恒 true）。 */
+const ENABLED: Record<string, () => boolean> = {
+  information_analyst: informationAnalystEnabled,
+};
+
+export const ROLES: Role[] = ROLE_SPECS.map((spec) => ({
+  ...spec,
+  enabled: ENABLED[spec.nodeName] ?? (() => true),
+  factory: FACTORIES[spec.nodeName]!,
+}));
 
 export function enabledRoles(): Role[] {
   return ROLES.filter((r) => r.enabled());

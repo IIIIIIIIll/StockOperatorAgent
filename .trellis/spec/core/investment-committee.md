@@ -31,7 +31,17 @@ paths:
   （无写冲突），`messages` 由 add_messages reducer 合并（顺序不确定——
   消费方只读最终 state，不依赖顺序）。边/节点两形态（16/19 边、8/9
   节点）由 `test/committee.test.ts` 冻结断言钉死；加 agent 改
-  `ROLES` 即可，**不要**在 committee 手写条件接线。
+  `src/roleSpecs.ts` 的 `ROLE_SPECS`（数据）+ `src/committee.ts` 的
+  `FACTORIES`/`ENABLED` 两张表（构造器与开关谓词）即可，**不要**在 committee
+  手写条件接线。
+- **角色数据单源（2026-11-26,§9.5）**：`ROLE_SPECS` 在 `src/roleSpecs.ts`
+  （**零 import** 叶子模块），`ROLES = ROLE_SPECS.map(→ + enabed/factory)`。
+  为何拆：`committee.ts` 反向 import `agents.ts` 的角色类，若 `agents.ts` 再
+  import 回来则成环。提示词侧（`expertReportsBlock` / `infoSection`）按 spec 的
+  `promptLabel` + `omitPromptIfEmpty` 枚举生成 —— 新增专家不再手改两处硬编码
+  键表；**不得**改用 `enabledRoles()`（`enabled()` 读 switches，模块级求值会把
+  开关快照焊死在 import 时刻）。一致性由 `test/role-specs.test.ts` 锁：两张表
+  逐条对齐、stateKey/提示词标签唯一。
 - `_llm` 为测试注入点（house style 无 mock 框架）：生产入口 `run(ticker, opts)`
   缺省 `makeLlm()`（src/llm.ts 通用 OpenAI 兼容工厂，见 agents spec）；
   离线图测试（test/committee.test.ts）传路由式假 LLM 验证 join/并行语义。
@@ -94,6 +104,9 @@ paths:
   非占位节点，图与关态逐字节一致）。无 key + web 开 → 预抓走 DDG 回退
   （见 agents spec 信息面分析师段）。信息面报告经 State key
   `information_analysis` 插值进 trader/manager 查询（src/agents.ts
-  infoSection 条件段，缺失时查询字节级不变）。
-- New agents mean: a new entry in `ROLES`, a new edge in `buildEdges`, a new
-  `State` key, and a new prompt in `src/prompt.ts`.
+  `infoSection` 条件段 = `ROLE_SPECS` 里 `omitPromptIfEmpty: true` 那条，缺失时
+  查询字节级不变）。
+- New agents mean: a new `ROLE_SPECS` entry in `src/roleSpecs.ts` (数据 +
+  `promptLabel`/`omitPromptIfEmpty` 决定提示词段落), a factory line in
+  `src/committee.ts`, a new edge in `buildEdges`, a new `State` key, and a new
+  prompt in `src/prompt.ts`.
