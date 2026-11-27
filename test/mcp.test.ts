@@ -319,14 +319,16 @@ describe('getMarketIntel（门控/key/查询/摘要）', () => {
     expect(await getMarketIntel('600036', { fetch: fakeFetch })).toBe('（通达信 MCP 查询失败：服务器繁忙）');
   });
 
-  it('无返回数据 → 占位', async () => {
+  it('无返回结果 → 占位(措辞与「检索类空结果」统一)', async () => {
     process.env.TDX_API_KEY = 'k';
     const { fakeFetch } = makeRouter({
       initialize: sseResponse(SSE_INITIALIZE),
       'notifications/initialized': jsonResponse({}),
       'tools/call': sseToolCall({ meta: { code: 0, total: 0, message: 'ok' }, headers: ['code'], data: [] }),
     });
-    expect(await getMarketIntel('600036', { fetch: fakeFetch })).toBe('（通达信 MCP 无返回数据）');
+    // 2026-11-26 §9.4:旧措辞「无返回数据」是同类空结果里唯一的异形写法,
+    // 现统一由 degradation.ts 的 emptyResultPhrase 生成。
+    expect(await getMarketIntel('600036', { fetch: fakeFetch })).toBe('（通达信 MCP 无返回结果）');
   });
 
   it('成功 → 【实时市场情报】+ 前 10 行 + null/空字段过滤', async () => {

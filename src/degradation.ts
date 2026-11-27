@@ -1,0 +1,47 @@
+// 降级文本的唯一措辞面 —— 同一类失败,一个来源。
+//
+// 为什么单独成模块(§9.4 子改动 2):降级文案此前散在五处各自手写
+// (`【…检索失败】` 两份、`（联网搜索失败：…）` 三份、`（…查询失败：…）` 两份),
+// 改一次措辞或加一句「可重试」提示要改五个文件,漏一个就出现两种口径的同类失败。
+// 这里按**失败类别**给构造函数,不按调用点:
+//
+//   - 单源检索失败 / 单源空结果 → 【…】方括号分节体(亿信三源、twitter)
+//   - 整条检索通道失败(联网搜索)→ （…）中文括号,半角冒号
+//   - 结构化查询失败(MCP/亿信金融数据库)→ 「<subject>查询失败」短语,可再接标点
+//
+// **不进本模块**的两种:
+//   1. 「能力未配置」类(MCP_NO_KEY_TEXT 等)已在各自能力模块单源(mcp.ts),
+//      它表达的是「关闭」而非「失败」,混进来会让两类语义互相污染。
+//   2. 按市场变化的「本市场无此情报源」注记(pipeline 块 4 的 hk/us 文案)——
+//      市场不同文案就不同,是内容差异而不是措辞漂移。
+
+/** 【<label>检索失败】<detail> —— 单个检索源抛错。label 是来源短名(如「公告」)。 */
+export function sourceFailureText(label: string, detail: string): string {
+  return `【${label}检索失败】${detail}`;
+}
+
+/** 【<label>无返回结果】 —— 检索通道通,但没拿到有效条目(与失败区别开)。 */
+export function sourceEmptyText(label: string): string {
+  return `【${label}无返回结果】`;
+}
+
+/** 「<subject>无返回结果」短语 —— 通道通但空的最小公共部分(subject 自带分隔符)。 */
+export function emptyResultPhrase(subject: string): string {
+  return `${subject}无返回结果`;
+}
+
+/** （联网搜索失败：<detail>） —— 整条联网搜索通道失败;detail 可写「无返回结果」。 */
+export function searchFailureText(detail: string): string {
+  return `（联网搜索失败：${detail}）`;
+}
+
+/** 「<subject>查询失败」短语 —— 结构化查询失败的最小公共部分。
+ *  `subject` **自带**需要的分隔符:'通达信 MCP ' 的尾空格是原文的一部分,不要吞。 */
+export function queryFailurePhrase(subject: string): string {
+  return `${subject}查询失败`;
+}
+
+/** （<subject>查询失败：<detail>） —— 查询类失败的标准整句。 */
+export function queryFailureText(subject: string, detail: string): string {
+  return `（${queryFailurePhrase(subject)}：${detail}）`;
+}

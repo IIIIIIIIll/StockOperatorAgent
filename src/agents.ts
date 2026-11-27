@@ -21,6 +21,7 @@ import { BillionsClient } from './billionsClient.ts';
 import { error, warn } from './log.ts';
 import { throwIfAborted } from './timeout.ts';
 import { promptRoleSpecs } from './roleSpecs.ts';
+import { searchFailureText, sourceEmptyText, sourceFailureText } from './degradation.ts';
 
 export interface LlmLike {
   invoke(payload: unknown, config?: unknown): Promise<{ content: string }>;
@@ -371,12 +372,12 @@ export class BillionsInformationAnalyst extends AgentNode {
       }
       if (!lines.length) {
         warn(`亿信 ${source} 检索成功但无有效结果: ${ticker}`);
-        return `【${_SOURCE_LABELS[source]}无返回结果】`;
+        return sourceEmptyText(_SOURCE_LABELS[source]);
       }
       return `【${_SOURCE_LABELS[source]}检索结果】\n${lines.join('\n')}`;
     } catch (exc) {
       warn(`亿信 ${source} 检索失败（${ticker}）: ${excMsg(exc)}`);
-      return `【${_SOURCE_LABELS[source]}检索失败】${excMsg(exc)}`;
+      return sourceFailureText(_SOURCE_LABELS[source], excMsg(exc));
     }
   }
 
@@ -394,12 +395,12 @@ export class BillionsInformationAnalyst extends AgentNode {
       }
       if (!lines.length) {
         warn(`亿信 twitter 检索成功但无有效结果: ${ticker}`);
-        return '【推特无返回结果】';
+        return sourceEmptyText('推特');
       }
       return `【推特检索结果】\n${lines.join('\n')}`;
     } catch (exc) {
       warn(`亿信 twitter 检索失败（${ticker}）: ${excMsg(exc)}`);
-      return `【推特检索失败】${excMsg(exc)}`;
+      return sourceFailureText('推特', excMsg(exc));
     }
   }
 
@@ -411,7 +412,7 @@ export class BillionsInformationAnalyst extends AgentNode {
       return summarizeResults(await this._searcher(_QUERY_TEMPLATES['web'].replace('{}', ticker)));
     } catch (exc) {
       warn(`联网搜索失败（${ticker}）: ${excMsg(exc)}`);
-      return `（联网搜索失败：${excMsg(exc)}）`;
+      return searchFailureText(excMsg(exc));
     }
   }
 

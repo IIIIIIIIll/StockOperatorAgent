@@ -8,6 +8,7 @@
 import { envValue } from './env.ts';
 import { warn } from './log.ts';
 import { getCapabilitySwitches } from './switches.ts';
+import { emptyResultPhrase, queryFailureText } from './degradation.ts';
 
 export const MCP_URL = 'https://mcp.tdx.com.cn:3001/mcp';
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -254,9 +255,9 @@ export async function queryMarketIntel(
   try {
     const client = new TdxMcpClient(apiKey, { fetch: opts?.fetch });
     const result = await client.query(`${ticker} 实时行情 资金流向 所属概念板块`, 50);
-    if (!result.ok()) return `（通达信 MCP 查询失败：${result.message}）`;
+    if (!result.ok()) return queryFailureText('通达信 MCP ', result.message);
     const rows = result.toDicts();
-    if (!rows.length) return '（通达信 MCP 无返回数据）';
+    if (!rows.length) return `（${emptyResultPhrase('通达信 MCP ')}）`;
     const lines = rows.slice(0, 10).map(rowToText);
     return '【实时市场情报】\n' + lines.join('\n');
   } catch (exc) {

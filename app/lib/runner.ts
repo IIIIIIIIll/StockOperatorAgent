@@ -28,6 +28,7 @@ import { AIMessage } from '@langchain/core/messages';
 import demo from '../data/demo.json' with { type: 'json' };
 import type { CapsState } from './settings.ts';
 import { DesktopStore, getBridge } from './desktopBridge.ts';
+import { emptyResultPhrase, queryFailurePhrase } from '../../src/degradation.ts';
 
 // 平台选择:web 走 IndexedDB;RN 走 expo-file-system 文件后端;Node 桌面壳
 // 经 setStore 注入(见 src/store-node.ts)。判定统一走 detectPlatform(log.ts
@@ -211,9 +212,9 @@ export async function makeBillionsIntel(
       .map((item) => String(item.content));
     text = parts.length
       ? `【亿信金融数据库】\n${parts.join('\n\n')}`
-      : `（亿信金融数据库无返回结果，跳过${ticker}的财务问数）`;
+      : `（${emptyResultPhrase('亿信金融数据库')}，跳过${ticker}的财务问数）`;
   } catch {
-    text = `（亿信金融数据库查询失败，跳过${ticker}的财务问数）`;
+    text = `（${queryFailurePhrase('亿信金融数据库')}，跳过${ticker}的财务问数）`;
   }
   return () => text;
 }

@@ -9,6 +9,7 @@ import { envValue } from './env.ts';
 import { getCapabilitySwitches, WEB_SEARCH_DEFAULT_MAX_CALLS } from './switches.ts';
 import type { ToolLike } from './toolLoop.ts';
 import { fetchWithTimeout } from './yahoo/yahooClient.ts';
+import { searchFailureText } from './degradation.ts';
 
 /** 直连出网单请求超时(C6):20s/请求(html → vqd → news.js 最坏串行 3 请求,
  *  全链上界 ~60s 仍有界);量级对齐 server /web-search 的整体 20s race
@@ -44,7 +45,7 @@ export function summarizeResults(results: SearchResult[]): string {
     if (item.date) parts.push(`日期：${item.date}`);
     lines.push(`- ${parts.join('；')}`);
   }
-  if (!lines.length) return '（联网搜索失败：无返回结果）';
+  if (!lines.length) return searchFailureText('无返回结果');
   // P1（评审 2026-11-21）：搜索结果是**公网不可信输入**，标题/摘要可由任何人
   // 写入。此处加不可信声明（单独一行，不改【联网搜索结果】这个稳定标签 ——
   // 下游/测试按它识别来源节），配合 agents.information_analyst 的定界符，
@@ -173,13 +174,12 @@ export function decodeDdgUrl(href: string): string {
 export function parseDdgHtml(html: string): SearchResult[] {
   const titles: Array<{ link: string; title: string }> = [];
   const aRe = /class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
-  let m: RegExpExecArray | null;
-  while ((m = aRe.exec(html)) !== null) {
+  for (let m = aRe.exec(html); m !== null; m = aRe.exec(html)) {
     titles.push({ link: decodeDdgUrl(m[1]), title: stripTags(m[2]) });
   }
   const snippets: string[] = [];
   const snRe = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
-  while ((m = snRe.exec(html)) !== null) {
+  for (let m = snRe.exec(html); m !== null; m = snRe.exec(html)) {
     snippets.push(stripTags(m[1]));
   }
   return titles.map((t, i) => ({ ...t, snippet: snippets[i] ?? '' }));
@@ -280,7 +280,7 @@ export function makeWebSearchTool(
         cache.set(query, results);
         return summarizeResults(results);
       } catch (err) {
-        return `（联网搜索失败：${(err as Error).message}）`;
+        return searchFailureText((err as Error).message);
       }
     },
   };
