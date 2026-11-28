@@ -3,6 +3,16 @@
 import { describe, expect, it } from 'vitest';
 import { parseCapitalStructure } from '../src/f10.ts';
 import { formatStockOutput, trendIndicatorsText, turnoverPct } from '../src/pipeline.ts';
+import { computeAll } from '../src/indicators.ts';
+import { computeDailyNumbers, indicatorInputOf, indicatorSharesOf } from '../src/stockNumbers.ts';
+
+type Cap = { zongguben: number; liutongguben: number } | null;
+type Mkt = 'cn' | 'hk' | 'us';
+/** 60 日行的两个百分比由 computeDailyNumbers 单源算好,渲染函数只拼字符串。 */
+const dailyOf = (b: typeof BARS, capital: Cap = null, market: Mkt = 'cn') => computeDailyNumbers(b, capital, market);
+/** 技术指标行同理:shares 口径单源在 indicatorSharesOf。 */
+const indOf = (b: typeof BARS, capital: Cap = null, market: Mkt = 'cn') =>
+  computeAll(indicatorInputOf(b), indicatorSharesOf(capital, market));
 
 /** 构造 F10「股本结构」节文本(通达信 │ 格式,单位万股)。 */
 function capitalText(opts: { zongguben?: string; liutongguben?: string; shiji?: string }): string {
@@ -48,24 +58,24 @@ const OVERVIEW = {
 
 describe('换手率渲染(pipeline)', () => {
   it('formatStockOutput:有股本 → 60 日行 Turnover Rate 真值(量×10⁴/股本)', () => {
-    const out = formatStockOutput('002027', '分众传媒', OVERVIEW, BARS, [], CAPITAL);
+    const out = formatStockOutput('002027', '分众传媒', OVERVIEW, dailyOf(BARS, CAPITAL), []);
     // 1623433×10000/1.44421997e10 = 1.124%
     expect(out).toContain('Turnover Rate: 1.12%');
   });
 
   it('formatStockOutput:无股本 → N/A(不崩)', () => {
-    const out = formatStockOutput('002027', '分众传媒', OVERVIEW, BARS, [], null);
+    const out = formatStockOutput('002027', '分众传媒', OVERVIEW, dailyOf(BARS, null), []);
     expect(out).toContain('Turnover Rate: N/A%');
   });
 
   it('trendIndicatorsText:传流通股本 → 换手率真值(vendor 语义:量手/万股 = %)', () => {
-    const t = trendIndicatorsText(BARS, '002027', CAPITAL.liutongguben);
+    const t = trendIndicatorsText(indOf(BARS, CAPITAL), '002027', BARS[0].date);
     // 1623433 / 1444219.97(万股) = 1.1241%
     expect(t).toContain('换手率: 1.124');
   });
 
   it('trendIndicatorsText:不传股本 → 换手率 N/A', () => {
-    const t = trendIndicatorsText(BARS, '002027');
+    const t = trendIndicatorsText(indOf(BARS, null), '002027', BARS[0].date);
     expect(t).toContain('换手率: N/A');
   });
 });

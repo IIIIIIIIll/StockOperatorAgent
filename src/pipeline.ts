@@ -2,20 +2,25 @@
 // 块序对齐 Python:个股信息(StockOutputFormatter)→ 技术指标 → 盈利能力
 // → 实时市场情报(可注入,缺省占位)→ 亿信(开关/注入)。
 // 全部纯函数 + store/注入点,不直接访问网络。
-import type { StoreLike, DailyBar, PerformanceReport } from './store.ts';
-import { composeOverview, type OverviewRow } from './overview.ts';
-import { computeAll } from './indicators.ts';
-import { parseIndicatorSection } from './f10.ts';
+import type { StoreLike, PerformanceReport } from './store.ts';
+import type { IndicatorRow } from './indicators.ts';
+import type { F10Record } from './f10.ts';
 import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
 import { unadjustedKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
 import { unadjustedWarning } from './degradation.ts';
-import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
-import { parseYahooProfile, yahooProfileText } from './yahoo/composeYahooProfile.ts';
+import { yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
 import { fmtNumber } from './format.ts';
-import { changePercentSeries, turnoverPct } from './stockNumbers.ts';
+import {
+  changePercentSeries,
+  turnoverPct,
+  computeStockNumbers,
+  indicatorSharesOf,
+  type DailyNumbers,
+  type NumbersOverview,
+} from './stockNumbers.ts';
 
 // 三个纯函数已下沉到叶子模块(2026-11-27 公理化分析 FR9×DP4):展示层不该为一个
 // toFixed / 一串百分数就把「组装分析上下文」整条依赖拖进 UI。定义搬到
@@ -40,14 +45,12 @@ export function formatStockOutput(
   ticker: string,
   name: string,
   overview: Record<string, number | string>,
-  bars: DailyBar[],
+  daily: DailyNumbers[],
   reports: Array<{ report_date: string; fields: ReportFields }>,
-  capital: { zongguben: number; liutongguben: number } | null = null,
   market: Market = 'cn',
 ): string {
   const price = overview.latest_price as number;
-  const changePct = changePercentSeries(bars);
-  // cn 量为手、无市场行(改造前逐字节不变);hk/us 量为股 + 市场标签/币种行
+  // 涨跌幅/换手率由调用方算好(computeDailyNumbers 单源)—— 本函数只拼字符串。
   const volumeUnit = market === 'cn' ? 'lots' : 'shares';
   let out = '\n-----------\n';
   out += `Stock: ${name} (${ticker})\n`;
@@ -57,12 +60,12 @@ export function formatStockOutput(
   out += `Pb: ${fmtNumber(overview.pb as number, 2)}\n`;
   out += `Momentum: ${fmtNumber(overview.momentum as number, 2)}%\n`;
   out += 'Last 60 days prices:\n';
-  for (let i = Math.max(0, bars.length - 60); i < bars.length; i++) {
-    const b = bars[i];
+  for (let i = Math.max(0, daily.length - 60); i < daily.length; i++) {
+    const b = daily[i];
     out += `  Date: ${b.date}, Open:${fmtNumber(b.open, 2)}, Close: ${fmtNumber(b.close, 2)}, `
       + `High: ${fmtNumber(b.high, 2)}, Low: ${fmtNumber(b.low, 2)}, `
-      + `Change Percent: ${fmtNumber(changePct[i], 2)}%, Volume: ${fmtNumber(b.volume, 2)}${volumeUnit}, `
-      + `Turnover Rate: ${fmtNumber(turnoverPct(b, capital, market), 2)}%\n`;
+      + `Change Percent: ${fmtNumber(b.changePct, 2)}%, Volume: ${fmtNumber(b.volume, 2)}${volumeUnit}, `
+      + `Turnover Rate: ${fmtNumber(b.turnoverPct, 2)}%\n`;
   }
   out += 'Last 20 financial abstracts:\n';
   for (const r of reports.slice(-20)) {
@@ -114,18 +117,10 @@ const INDICATOR_ROWS: Array<[string, string[], number]> = [
 /** 指标摘要文本（compute_all 末根 + MACD-VH 相邻柱态 + 乖离率）。
  *  TURNOVER_RATE = vol/shares(vendor 语义,输出即换手率%):
  *  cn 量(手)÷流通股本(万股);hk/us 量(股)÷(流通股本/100) = 量×100/股本。 */
-export function trendIndicatorsText(bars: DailyBar[], ticker: string, liutongguben?: number | null, market: Market = 'cn'): string {
-  if (!bars.length) return `（无 ${ticker} 的行情数据，跳过技术指标）`;
-  const shares = liutongguben && liutongguben > 0
-    ? (market === 'cn' ? liutongguben / 10_000 : liutongguben / 100)
-    : null;
-  const rows = computeAll(
-    bars.map((b) => ({ datetime: b.date, open: b.open, high: b.high, low: b.low, close: b.close, vol: b.volume ?? NaN })),
-    shares,
-  );
+export function trendIndicatorsText(rows: IndicatorRow[], ticker: string, lastDate: string): string {
+  if (!rows.length) return `（无 ${ticker} 的行情数据，跳过技术指标）`;
   const last = rows[rows.length - 1];
   const prevVh = rows.length >= 2 ? rows[rows.length - 2].MACD_VH : null;
-  const lastDate = bars[bars.length - 1].date;
   const lines = [`【技术指标（${lastDate} 收盘）】`];
   for (const [label, cols, digits] of INDICATOR_ROWS) {
     if (cols.length === 1) {
@@ -149,9 +144,7 @@ export function trendIndicatorsText(bars: DailyBar[], ticker: string, liutonggub
 // ─── 块 3：盈利能力指标（get_financial_indicators 移植） ───────────────────
 
 /** F10 raw 文本 → 最新报告期盈利能力摘要（无分节/空 → 占位）。 */
-export function financialIndicatorsText(f10Text: string | null, ticker: string): string {
-  if (!f10Text) return `（无 ${ticker} 的盈利能力指标，跳过）`;
-  const records = parseIndicatorSection(f10Text, '【盈利能力指标】');
+export function financialIndicatorsText(records: F10Record[], ticker: string): string {
   if (!records.length) return `（无 ${ticker} 的盈利能力指标，跳过）`;
   const periods = [...new Set(records.map((r) => r.period))].sort();
   const latest = periods[periods.length - 1];
@@ -252,43 +245,45 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
   const stock = store.getStock(ticker);
   const name = deps.name ?? stock?.name ?? ticker;
   const bars = store.getDatas(ticker);
-  const reports = (deps.reports ?? store.getPerformanceReports(ticker))
-    .map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
+  const rawReports = deps.reports ?? store.getPerformanceReports(ticker);
 
   safe(deps.progress, `正在获取 ${ticker} 的个股信息与财务数据...`);
-  // 块 1 概览:cn 由 composeOverview 现算(F10 eps → PE/PB);hk/us 以 Yahoo
-  // 合成概览槽(applyYahooCollectedToStore putStock 写入,含 trailingPE/
-  // priceToBook/52周高低/股息率)覆盖重算结果——重算无 F10 源 PE/PB 恒 NaN,
-  // 槽缺失时回退重算(演示/未采集场景兜底)
-  const overview = {
-    ...composeOverview({
-      ticker,
-      name,
-      snapshot: deps.snapshot ?? null,
-      capital: deps.capital ?? null,
-      f10: deps.f10Text ? parseIndicatorSection(deps.f10Text, '【主要财务指标】') : [],
-      bars,
-      today,
-    }),
-    ...(market !== 'cn' ? ((store.getStock(ticker)?.overview ?? {}) as OverviewRow) : {}),
-  };
-  let info = formatStockOutput(ticker, name, overview, bars, reports, deps.capital ?? null, market);
+  // 块 1 概览与两串百分数不再在本函数里现算 —— 统一由 computeStockNumbers 产出
+  // (§9.5:提示词与界面共用同一个「数字」出口)。本函数自此只负责文本拼装:
+  // 读 numbers,不决定任何数字怎么算。hk/us 仍以 Yahoo 合成概览槽覆盖重算结果
+  // (槽缺失时回退重算,演示/未采集场景兜底)。
+  const numbers = computeStockNumbers({
+    ticker,
+    name,
+    market,
+    bars,
+    reports: rawReports,
+    capital: deps.capital ?? null,
+    snapshot: deps.snapshot ?? null,
+    f10Text: deps.f10Text ?? null,
+    today,
+    indicatorShares: indicatorSharesOf(deps.capital ?? null, market),
+    overviewPatch: market !== 'cn' ? ((store.getStock(ticker)?.overview ?? {}) as NumbersOverview) : null,
+    yahooProfileJson: market !== 'cn' ? store.getMeta(yahooProfileKey(ticker)) : null,
+    yahooAnnualJson: market !== 'cn' ? store.getMeta(yahooAnnualKey(ticker)) : null,
+    unadjustedReason: store.getMeta(unadjustedKey(ticker)),
+  });
+  const reports = rawReports.map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
+  let info = formatStockOutput(ticker, name, numbers.overview, numbers.daily, reports, market);
 
   // 块 1 降级警（§8.1）：Yahoo 链前复权失败时，入库日K 是**未复权**原值，
   // 拆股/除权缺口会被渲染成真实的「涨跌幅」。①标记而非丢数据：价格段仍照常
   // 输出（仍是最优可得数据），只把伪造的解读显式抵消。②空串/缺键 = 已复权，
   // 不输出（CN 链不写该键 → 逐字节不变）。
   // 措辞在 src/degradation.ts 单源(与 DataScreen 横幅同一句,§9.1b)。
-  const unadjusted = store.getMeta(unadjustedKey(ticker));
-  if (unadjusted) {
-    info = unadjustedWarning(unadjusted) + '\n' + info;
+  // 键的读取已在 computeStockNumbers 内统一(此处只判空拼首行)。
+  if (numbers.unadjustedReason) {
+    info = unadjustedWarning(numbers.unadjustedReason) + '\n' + info;
   }
 
-  // hk/us:Yahoo 画像解析一次，块 1.5（画像文本）与块 3（ROE 回退）共用。
-  // CN 恒 null（F10 是 cn 源），不消费（逐字节不变）。
-  const yahooProfile = market !== 'cn' ? parseYahooProfile(store.getMeta(yahooProfileKey(ticker))) : null;
-  const yahooRoePct =
-    yahooProfile && Number.isFinite(yahooProfile.returnOnEquity) ? yahooProfile.returnOnEquity * 100 : NaN;
+  // hk/us:Yahoo 画像解析一次,块 1.5(画像文本)与块 3(ROE 回退)共用。
+  // CN 恒 null(F10 是 cn 源),不消费(逐字节不变)。
+  const yahooProfile = numbers.yahooProfile;
 
   // 块 1.5（hk/us）：Yahoo 公司画像/分析师预期 —— hk/us 无 F10 公司资料源，
   // 画像在 yahoo-profile: 元数据（applyYahooCollectedToStore 写入）。
@@ -299,18 +294,22 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
   }
 
   safe(progress, `正在计算 ${ticker} 的技术指标...`);
-  info += '\n' + trendIndicatorsText(bars, ticker, deps.capital?.liutongguben ?? null, market);
+  info += '\n' + trendIndicatorsText(
+    numbers.indicators,
+    ticker,
+    numbers.daily.at(-1)?.date ?? '',
+  );
 
   // 块 3:cn F10 盈利能力;hk/us Yahoo 业绩报告(净利/营收/ROE/EPS,原币单位)
   safe(progress, `正在获取 ${ticker} 的财务指标...`);
   info += '\n' + (market === 'cn'
-    ? financialIndicatorsText(deps.f10Text ?? null, ticker)
+    ? financialIndicatorsText(numbers.profitability, ticker)
     : yahooFinancialIndicatorsText(
-        deps.reports ?? store.getPerformanceReports(ticker),
+        rawReports,
         ticker,
         market,
-        { eps: overview.eps as number | undefined, roePct: yahooRoePct },
-        parseYahooAnnualReports(store.getMeta(yahooAnnualKey(ticker))),
+        { eps: numbers.overview.eps as number | undefined, roePct: numbers.yahooRoePct },
+        numbers.annualReports,
       ));
 
   // 块 4:cn 现逻辑(注入 mcp 或 TDX_API_KEY 占位);hk/us 走 Google News RSS

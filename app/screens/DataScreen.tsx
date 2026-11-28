@@ -6,18 +6,15 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { store } from '../lib/runner';
 import IndicatorChart, { type Bar } from '../components/IndicatorChart';
 import FinancialTrendChart from '../components/FinancialTrendChart';
-import { composeOverview } from '../../src/overview.ts';
-import { parseIndicatorSection, parseCapitalStructure } from '../../src/f10.ts';
-import { computeAll } from '../../src/indicators.ts';
-import { changePercentSeries, turnoverPct } from '../../src/stockNumbers.ts';
-import { financialTrendSeries, salesGrossMargin } from '../../src/chartData.ts';
+import { parseCapitalStructure } from '../../src/f10.ts';
+import { computeStockNumbers } from '../../src/stockNumbers.ts';
 import { fmtDate, fmtNumber } from '../../src/format.ts';
 import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
 import { unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
 import { parseYahooCapital } from '../../src/yahoo/composeYahooOverview.ts';
-import { parseYahooProfile, ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
-import { parseYahooAnnualReports } from '../../src/yahoo/composeYahooReports.ts';
+import { ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
+import { salesGrossMargin } from '../../src/chartData.ts';
 import { useTheme, type Theme } from '../theme';
 
 const DAILY_TABLE_N = 20;
@@ -50,19 +47,7 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     () => store.getMeta(f10Key(ticker)) ?? (ticker === DEMO_TICKER ? (store.getMeta(DEMO_F10_KEY) ?? '') : ''),
     [ticker, dataVersion],
   );
-  const profit = React.useMemo(
-    () => (f10Text ? parseIndicatorSection(f10Text, '【盈利能力指标】') : []),
-    [ticker, dataVersion],
-  );
-  const periods = [...new Set(profit.map((r) => r.period))].sort();
-  const latest = periods[periods.length - 1] ?? '';
   const reports = React.useMemo(() => store.getPerformanceReports(ticker), [ticker, dataVersion]);
-  // 年度(FY)行:与季度行同日在 performance_reports 的 PK 上相撞,故存在
-  // yahoo-annual: meta(见 metaKeys.yahooAnnualKey);cn 不用该键 → 恒 []
-  const annualReports = React.useMemo(
-    () => (market === 'cn' ? [] : parseYahooAnnualReports(store.getMeta(yahooAnnualKey(ticker)))),
-    [ticker, dataVersion, market],
-  );
   // 股本结构:web 采集经 webCollect 持久化 meta capitalKey(ticker)(股本结构节文本);
   // hk/us 无 F10 文本 → 回退 Yahoo 链写的 yahoo-capital:(JSON 股本,换手率列分母);
   // demo/未采集 → null(换手率列显示 N/A,与 Python 缺股本语义一致)
@@ -71,13 +56,6 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     if (text) return parseCapitalStructure(text);
     return parseYahooCapital(store.getMeta(yahooCapitalKey(ticker)));
   }, [ticker, dataVersion]); // F18:重采集后 meta 更新 → 换手率列不再 stale
-  // hk/us 公司画像/分析师预期(Yahoo 链写 yahoo-profile:;cn 恒 null —— F10 是 cn 源)
-  const profile = React.useMemo(
-    () => (market === 'cn' ? null : parseYahooProfile(store.getMeta(yahooProfileKey(ticker)))),
-    [ticker, dataVersion, market],
-  );
-  // 涨跌幅:由 bars 现算(复用 pipeline changePercentSeries 公式;首根 NaN → N/A)
-  const changePct = React.useMemo(() => changePercentSeries(bars), [bars]);
   // 前复权降级标记(§8.1 / 2026-11-27 分析 §9.1b):采集链前复权失败时入库日K 是
   // **未复权**原值,拆股/除权缺口会被下面每一处「涨跌幅」渲染成真实涨跌。
   // 提示词侧由 pipeline 块 1 加警;pipeline 与 UI 是同一份数据的两个渲染面,
@@ -87,10 +65,40 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     () => store.getMeta(unadjustedKey(ticker)) ?? '',
     [ticker, dataVersion],
   );
-  // 财务跨期趋势:净利润/每股收益取自 performance_reports,销售毛利率取自
-  // F10 盈利能力节(financialTrendSeries 内 N/A 期跳过;全空 → [] → 图不渲染);
-  // market(S5):标签币种化(cn 亿元/元;hk→亿HKD/HKD、us→亿USD/USD)
-  const financialSeriesData = React.useMemo(() => financialTrendSeries(reports, profit, market), [reports, profit, market]);
+
+  // ─── 单一数字出口(公理化分析 §9.5)─────────────────────────────────
+  // 本页不再自己调 composeOverview / computeAll / parseIndicatorSection —— 数字统一
+  // 由 computeStockNumbers 产出(与提示词同一个公式来源)。三个故意保留的差异由
+  // 本页**显式传参**表达,不靠“两边刚好一致”:
+  //   snapshot: null → 没有盘中快照,价格回退日K末根;
+  //   capital:  传入 → 只喂换手率列(概览槽不渲染市值类键);
+  //   indicatorShares 不传 → 「最新指标」chips 的 TURNOVER_RATE 恒 N/A(S4-4)。
+  // store 读取全部留在这里(纯函数不碰 store),降级标记也照旧在此读。
+  const numbers = React.useMemo(
+    () => computeStockNumbers({
+      ticker,
+      name: stock?.name ?? ticker,
+      market,
+      bars,
+      reports,
+      capital,
+      snapshot: null,
+      f10Text,
+      // 有 bars 时 today 恒为末根日期(不读时钟,FR9×DP8);空 bars 只喂早退分支。
+      today: bars.at(-1)?.date ?? '',
+      overviewPatch: market === 'cn' ? null : ((stock?.overview ?? {}) as Record<string, number | string>),
+      yahooProfileJson: market === 'cn' ? null : store.getMeta(yahooProfileKey(ticker)),
+      yahooAnnualJson: market === 'cn' ? null : store.getMeta(yahooAnnualKey(ticker)),
+      unadjustedReason,
+    }),
+    [ticker, market, bars, reports, capital, f10Text, stock, unadjustedReason],
+  );
+  const overview = numbers.overview;
+  const profit = numbers.profitability;
+  const latest = numbers.latestPeriod;
+  const profile = numbers.yahooProfile;
+  const annualReports = numbers.annualReports;
+  const financialSeriesData = numbers.financialSeries;
 
   // 盈利能力 chips：cn 取 F10 【盈利能力指标】最新期；hk/us 无 F10（盈利节是
   // cn 专属文本源）→ 取 yahoo-profile: 的 TTM 比率（financialData.returnOnEquity/
@@ -110,26 +118,7 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     return profit
       .filter((r) => r.period === latest && !Number.isNaN(r.value_num))
       .map((r) => ({ label: r.metric, value: r.value_num }));
-  }, [market, profile, profit, latest]);
-
-  // 概览:snapshot 缺失 → 价格回退日K末根(与 compose_overview 语义一致)。
-  // hk/us:以 Yahoo 合成概览槽(applyYahooCollectedToStore 写入,含 trailingPE/
-  // priceToBook/52周高低)覆盖重算结果——重算无 F10 源 PE/PB 恒 NaN,槽缺失回退
-  const overview = {
-    ...composeOverview({
-      ticker,
-      name: stock?.name ?? ticker,
-      snapshot: null,
-      capital: null,
-      f10: parseIndicatorSection(f10Text, '【主要财务指标】'),
-      bars,
-      // bars 空(未采集):today 只喂 lastBarIsToday/ytdBaseClose/week52Range,三者对空
-      // bars 早退 → 不参与任何计算，故不读时钟(FR9×DP8:UI 不再依赖 market calendar;
-      // 有 bars 时└恒为末根日期，与 pipeline 的 deps.today 同源于采集结果)。
-      today: bars.length ? bars[bars.length - 1].date : '',
-    }),
-    ...(market === 'cn' ? {} : ((stock?.overview ?? {}) as Record<string, number | string>)),
-  };
+  }, [market, profit, latest]);
 
   // 概览单行：cn 键集固定；hk/us 额外给股息率（Yahoo 概览槽独有的一键，
   // 旧实现采了但从不展示）。52 周高低/每股收益三市场都有——CN 侧由
@@ -152,24 +141,18 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     overviewCells.push(['股息率', `${fmtNumber(Number(overview.dividend_yield) * 100, 2)}%`]);
   }
 
-  const tail = bars.slice(-DAILY_TABLE_N);
-  // 表列值:涨跌幅/换手率与 tail 同窗切片(index 对齐;首根涨跌幅 NaN → N/A)
-  const tailChangePct = changePct.slice(-DAILY_TABLE_N);
-  // 图表涨跌幅窗口切片:memo 保持稳定引用(chartRows/klineBars 同款)——内联
-  // slice 每次渲染新数组会触发 IndicatorChart 全图重建(流式 progress 重渲染时闪烁)
-  const klineChangePct = React.useMemo(() => changePct.slice(-KLINE_N), [changePct]);
-  // 指标:由本次 ticker 的 bars 实算(原 hardcode demo.indicators 只对 DEMO_TICKER 正确);
-  // 图表与 chips 共用同一份结果,窗口切片保持稳定引用避免流式重渲染时重建图表
-  // S4-4(评审 2026-11-08):不传 shares → TURNOVER_RATE 恒 N/A(computeAll 约定),
-  // 本页换手率走下方 turnoverPct 列(capital 从采集链下来)。不要把两者合并:
-  // indicator 版是 pipeline 文本口径,表格版是展示口径。
-  const indRows = React.useMemo(
-    () => computeAll(bars.map((b) => ({ open: b.open, high: b.high, low: b.low, close: b.close, vol: b.volume ?? NaN }))),
-    [bars],
-  );
-  const klineBars = React.useMemo<Bar[]>(() => bars.slice(-KLINE_N), [bars]);
-  const chartRows = React.useMemo(() => indRows.slice(-KLINE_N), [indRows]);
-  const lastInd = (indRows[indRows.length - 1] ?? {}) as Record<string, number | null>;
+  // 窗口切片全部从 numbers 派生,memo 键用 numbers(唯一注入依赖)——保持稳定引用,
+  // 避免流式 progress 重渲染时 IndicatorChart/FinancialTrendChart 全图重建
+  // (F05/P3 的历史回归:内联 slice 每次新数组 → 绘图闪烁)。
+  // S4-4(评审 2026-11-08):numbers.indicators 是**不传 shares** 算的 → TURNOVER_RATE
+  // 恒 N/A(computeAll 约定),本页换手率走下面的 daily[].turnoverPct 列。不要把
+  // 两者合并:indicator 版是 pipeline 文本口径,表格版是展示口径。
+  const tail = React.useMemo(() => numbers.daily.slice(-DAILY_TABLE_N), [numbers]);
+  const kline = React.useMemo(() => numbers.daily.slice(-KLINE_N), [numbers]);
+  const klineChangePct = React.useMemo(() => kline.map((d) => d.changePct), [kline]);
+  const klineBars = React.useMemo<Bar[]>(() => kline, [kline]);
+  const chartRows = React.useMemo(() => numbers.indicators.slice(-KLINE_N), [numbers]);
+  const lastInd = (numbers.indicatorLast ?? {}) as Record<string, number | null>;
   const indicatorKeys = ['MA5', 'MA10', 'MA20', 'MACD', 'RSI6', 'K', 'BOLL_UP', 'ATR', 'VOL_RATIO', 'MACD_VH', 'LIU_BIAS'];
 
   return (
@@ -256,9 +239,9 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
             <Text style={styles.cell}>{market === 'cn' ? '量(手)' : '量(股)'}</Text>
             <Text style={styles.cell}>换手率</Text>
           </View>
-          {tail.map((b, i) => {
-            const pct = tailChangePct[i];
-            const turnover = turnoverPct(b, capital, market);
+          {tail.map((b) => {
+            const pct = b.changePct;
+            const turnover = b.turnoverPct;
             return (
               <View key={b.date} style={styles.row}>
                 <Text style={[styles.cell, styles.dateCell]}>{fmtDate(b.date)}</Text>

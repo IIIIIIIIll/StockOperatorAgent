@@ -16,7 +16,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { store } from '../lib/runner';
 import { extractLevels, levelDeltaPct, type LevelKind, type PriceLevel } from '../../src/levels.ts';
 import { stackLabelYs } from '../../src/chartLayout.ts';
-import { changePercentSeries } from '../../src/stockNumbers.ts';
+import { computeDailyNumbers } from '../../src/stockNumbers.ts';
 import { fmtNumber } from '../../src/format.ts';
 import { useTheme, type Theme } from '../theme';
 
@@ -59,10 +59,10 @@ export default React.memo(function LevelsScreen({
   const window = React.useMemo(() => bars.slice(-PRICE_WINDOW), [bars]);
   const closes = React.useMemo(() => window.map((b) => b.close), [window]);
   const current = closes.length ? closes[closes.length - 1] : NaN;
-  const changePct = React.useMemo(() => {
-    const all = changePercentSeries(window);
-    return all.length ? all[all.length - 1] : NaN;
-  }, [window]);
+  // 涨跌幅与 DataScreen 同源:走 computeDailyNumbers(§9.5 单一出口),只取末根。
+  // 注意必须对**全序列**算再取末根,不能对 window 算再取末根 —— 后者首根恒 NaN、
+  // 现在恰好不用它,但一旦有人改成取首根就会静默错一位。
+  const changePct = React.useMemo(() => computeDailyNumbers(bars, null).at(-1)?.changePct ?? NaN, [bars]);
   const levels = React.useMemo(() => extractLevels(finalDecision, current), [finalDecision, current]);
   const all: PriceLevel[] = React.useMemo(
     () => [...levels.entry, ...levels.target, ...levels.stop],

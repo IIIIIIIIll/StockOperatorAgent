@@ -14,6 +14,16 @@ import {
   turnoverPct,
   yahooFinancialIndicatorsText,
 } from '../src/pipeline.ts';
+import { computeAll } from '../src/indicators.ts';
+import { parseIndicatorSection } from '../src/f10.ts';
+import { computeDailyNumbers, indicatorInputOf, indicatorSharesOf } from '../src/stockNumbers.ts';
+
+type Cap = { zongguben: number; liutongguben: number } | null;
+type Mkt = 'cn' | 'hk' | 'us';
+/** 渲染函数接受「已算好的数字」(§9.5 单一出口);测试同样走那条线。 */
+const dailyOf = (b: DailyBar[], capital: Cap = null, market: Mkt = 'cn') => computeDailyNumbers(b, capital, market);
+const indOf = (b: DailyBar[], capital: Cap = null, market: Mkt = 'cn') =>
+  computeAll(indicatorInputOf(b), indicatorSharesOf(capital, market));
 
 const fixtureRaw = JSON.parse(fs.readFileSync('test/fixtures/600036_daily.json', 'utf8')).raw as DailyBar[];
 const bars = fixtureRaw.map((b) => ({ ...b, date: b.date.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') }));
@@ -63,7 +73,7 @@ describe('macdVhState / momentumZone (对齐 extra_indicators)', () => {
 
 describe('formatStockOutput (StockOutputFormatter 移植)', () => {
   it('overview 首块字段与格式', () => {
-    const text = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: 13.2, pb: 0.84, momentum: NaN }, bars, []);
+    const text = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: 13.2, pb: 0.84, momentum: NaN }, dailyOf(bars), []);
     expect(text.startsWith('\n-----------\nStock: 招商银行 (600036)\n')).toBe(true);
     expect(text).toContain('Latest price: 38.80\n');
     expect(text).toContain('Dynamic PE: 13.20\n');
@@ -76,7 +86,7 @@ describe('formatStockOutput (StockOutputFormatter 移植)', () => {
   it('业绩 20 行形状(字段名/百分号)', () => {
     const store = makeStore();
     const reports = store.getPerformanceReports('600036').map((r) => ({ report_date: r.report_date, fields: r.fields as Record<string, unknown> }));
-    const text = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: NaN, pb: NaN, momentum: NaN }, bars, reports);
+    const text = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: NaN, pb: NaN, momentum: NaN }, dailyOf(bars), reports);
     expect(text).toContain('  Report Date: 20260630, EPS: 2.90, Net Profit: 31000000000.00');
     expect(text).toContain('Net Profit YoY percent 9.80');
     expect(text).toContain('Cash flow per share -2.30');
@@ -85,7 +95,7 @@ describe('formatStockOutput (StockOutputFormatter 移植)', () => {
 
 describe('trendIndicatorsText (get_trend_indicators 移植)', () => {
   it('块头/末根值/MACD-VH/乖离率文本', () => {
-    const text = trendIndicatorsText(bars, '600036');
+    const text = trendIndicatorsText(indOf(bars), '600036', bars[bars.length - 1].date);
     expect(text.startsWith(`【技术指标（${bars[bars.length - 1].date} 收盘）】`)).toBe(true);
     expect(text).toContain('MA5/10/20/60: MA5=');
     expect(text).toContain('MACD: DIF=');
@@ -99,13 +109,13 @@ describe('trendIndicatorsText (get_trend_indicators 移植)', () => {
 
 describe('financialIndicatorsText (get_financial_indicators 移植)', () => {
   it('最新期盈利能力 + 百分号', () => {
-    const text = financialIndicatorsText(f10Text, '600036');
+    const text = financialIndicatorsText(parseIndicatorSection(f10Text, '【盈利能力指标】'), '600036');
     expect(text.startsWith('【盈利能力指标（')).toBe(true);
     expect(text).toContain('%');
     expect(text.split('\n')[0]).toMatch(/20\d\d-\d\d-\d\d/);
   });
   it('无 raw → 占位不 raise', () => {
-    expect(financialIndicatorsText(null, '600036')).toBe('（无 600036 的盈利能力指标，跳过）');
+    expect(financialIndicatorsText([], '600036')).toBe('（无 600036 的盈利能力指标，跳过）');
   });
 });
 
@@ -166,26 +176,26 @@ describe('market 分支（S4:turnoverPct/formatStockOutput/trendIndicatorsText/b
   });
 
   it('formatStockOutput hk:市场标签/币种行 + 量(股);cn 无市场行且逐字节不变', () => {
-    const hk = formatStockOutput('0700.HK', '腾讯控股', { latest_price: 380, pe_dynamic: 20, pb: 4, momentum: 5 }, [bar], [], capital, 'hk');
+    const hk = formatStockOutput('0700.HK', '腾讯控股', { latest_price: 380, pe_dynamic: 20, pb: 4, momentum: 5 }, dailyOf([bar], capital, 'hk'), [], 'hk');
     expect(hk).toContain('Stock: 腾讯控股 (0700.HK)\n');
     expect(hk).toContain('Market: 港股, Currency: HKD\n');
     expect(hk).toContain('Volume: 1000000.00shares');
     expect(hk).toContain('Turnover Rate: 0.10%');
     expect(hk).not.toContain('lots');
-    const us = formatStockOutput('AAPL', 'Apple', { latest_price: 230, pe_dynamic: 30, pb: 40, momentum: 3 }, [bar], [], capital, 'us');
+    const us = formatStockOutput('AAPL', 'Apple', { latest_price: 230, pe_dynamic: 30, pb: 40, momentum: 3 }, dailyOf([bar], capital, 'us'), [], 'us');
     expect(us).toContain('Market: 美股, Currency: USD\n');
-    const cn = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: 13.2, pb: 0.84, momentum: NaN }, [bar], [], capital);
+    const cn = formatStockOutput('600036', '招商银行', { latest_price: 38.8, pe_dynamic: 13.2, pb: 0.84, momentum: NaN }, dailyOf([bar], capital), []);
     expect(cn).toContain('Volume: 1000000.00lots');
     expect(cn).not.toContain('Market: ');
     expect(cn).not.toContain('shares');
   });
 
   it('trendIndicatorsText hk/us:量(股)×100/股本 = 换手率%;cn 路径不变', () => {
-    const hk = trendIndicatorsText([bar], '0700.HK', 1e9, 'hk');
+    const hk = trendIndicatorsText(indOf([bar], capital, 'hk'), '0700.HK', bar.date);
     expect(hk).toContain('换手率: 0.100'); // 1000000×100/1e9
-    const us = trendIndicatorsText([bar], 'AAPL', 1e9, 'us');
+    const us = trendIndicatorsText(indOf([bar], capital, 'us'), 'AAPL', bar.date);
     expect(us).toContain('换手率: 0.100');
-    const cn = trendIndicatorsText([bar], '600036', 1e9);
+    const cn = trendIndicatorsText(indOf([bar], capital), '600036', bar.date);
     expect(cn).toContain('换手率: 10.000'); // 1000000×10⁴/1e9
   });
 
