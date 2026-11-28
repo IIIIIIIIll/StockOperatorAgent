@@ -287,6 +287,30 @@ describe('AnalysisController.start 编排', () => {
     }
   });
 
+  it('F20 的 hk/us 兄弟:同一瞬间,港股跟北京同一天、美股差一天', async () => {
+    // 为什么需要这一条:F20 只钉了 cn。市场本地日历的另一半是「同一个瞬间,
+    // 不同市场可以是不同日子」—— 那才是 marketToday(market) 存在的理由,
+    // 而旧写法用一份重算的真实时钟断言,把一个**路由**断成了一个**字符串**。
+    // 2026-08-22T20:30Z:香港 UTC+8 → 08-23 04:30;纽约 UTC-4 → 08-22 16:30。
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-08-22T20:30:00.000Z'));
+      const hk = makeHarness({ runnerImpl: async () => makeReport() });
+      await hk.ctrl.start('0700', 'hk');
+      expect(hk.runner.runs[0].opts?.today).toBe('2026-08-23');
+
+      const us = makeHarness({ runnerImpl: async () => makeReport() });
+      await us.ctrl.start('aapl', 'us');
+      expect(us.runner.runs[0].opts?.today).toBe('2026-08-22');
+
+      // 同一瞬间两个市场不同日 —— 这就是「市场本地日历」的定义性质。
+      // 若哪天有人把 today 改成恒北京日/恒 UTC 日,上面两句之一必红。
+      expect(hk.runner.runs[0].opts?.today).not.toBe(us.runner.runs[0].opts?.today);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('北交所代码拦截:逐字文案,不发起采集与 runner.run', async () => {
     const h = makeHarness();
 
