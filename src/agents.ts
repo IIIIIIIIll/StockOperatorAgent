@@ -13,7 +13,7 @@ import { getLastBusinessDay, marketToday } from './gates.ts';
 import { collectContentItems, formatSearchItem, formatTweetItem } from './billionsFormat.ts';
 import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
-import { invokeWithTools, NO_CONCLUSION_TEXT, type ToolLike } from './toolLoop.ts';
+import { invokeWithTools, NO_CONCLUSION_TEXT, promptReportText, type ToolLike } from './toolLoop.ts';
 import { pushReport, safeProgress, safePushDelta, safePushStatus, type ProgressUpdater } from './progress.ts';
 import { defaultSearcher, summarizeResults, webSearchEnabled, type SearchResult } from './webSearch.ts';
 import { billionsEnabled } from './switches.ts';
@@ -212,9 +212,10 @@ function target(state: StateLike): string {
   return String(state['target_stock_ticker'] ?? '');
 }
 
-/** 专家报告文本（completeExpert 写字符串 key）。 */
+/** 专家报告文本(completeExpert 写字符串 key)。
+ *  占位结论不当作观点透传 —— 见 toolLoop.promptReportText(§8 登记项 5)。 */
 function expertReport(state: StateLike, key: string): string {
-  return String(state[key] ?? '');
+  return promptReportText(state[key]);
 }
 
 /** 无条件专家段（`omitPromptIfEmpty` 缺省/为 false 的角色）。
@@ -232,7 +233,7 @@ function conditionalExpertSection(state: StateLike): string {
   const spec = promptRoleSpecs().find((s) => s.omitPromptIfEmpty === true);
   if (spec === undefined) return '';
   const section = state[spec.stateKey];
-  return section ? `\n        ${spec.promptLabel}: \n        ${String(section)}\n        ` : '';
+  return section ? `\n        ${spec.promptLabel}: \n        ${promptReportText(section)}\n        ` : '';
 }
 
 /** 无条件专家报告块(R2 单源:多/空/投资经理三处逐字相同)。逐字节敏感 —— 缩进

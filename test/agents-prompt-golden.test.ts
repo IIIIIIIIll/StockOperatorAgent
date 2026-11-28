@@ -9,6 +9,7 @@
 // `CapturingAnalyst` 同一手法),注入点即覆写点。
 import { describe, expect, it } from 'vitest';
 import { BearishTrader, BullishTrader, InvestmentManager } from '../src/agents.ts';
+import { EXHAUSTED_NO_ANSWER_TEXT, MISSING_DISCIPLINE_TEXT, NO_CONCLUSION_TEXT } from '../src/toolLoop.ts';
 
 function stubLlm() {
   const fn = async () => ({ content: 'ok' });
@@ -103,5 +104,34 @@ describe('R2 query 文本逐字节锁定(重构前后必须全等)', () => {
     const q = await captureInvestment(STATE);
     expect(q).toContain('多头观点: \n        \n');
     expect(q).not.toContain('undefined');
+  });
+
+  // §8 登记项 5:占位结论不得作为“观点”进入交易员/经理提示词。
+  // 旧实现把 NO_CONCLUSION_TEXT 原样拼进去 —— 最终决策建立在“某学科什么都没说”
+  // 却被当成说过的内容上。现在换成一句显式声明缺失的话,状态值本身不变。
+  it('占位结论 → 提示词里显式声明缺失,而不是当作观点(交易员)', async () => {
+    const q = await captureBullish({ ...STATE, fundamental_analysis: NO_CONCLUSION_TEXT });
+    expect(q).toContain(MISSING_DISCIPLINE_TEXT);
+    expect(q).not.toContain(NO_CONCLUSION_TEXT);
+    // 其余三份真实报告原样保留(只动那一份)
+    expect(q).toContain('TREND');
+  });
+
+  it('占位结论 → 同一规则作用于经理,且排空态也覆盖(EXHAUSTED)', async () => {
+    const q = await captureInvestment({
+      ...STATE,
+      trend_analysis: EXHAUSTED_NO_ANSWER_TEXT,
+      bullish_opinions: [{ content: 'BULL' }],
+      bearish_opinions: [{ content: 'BEAR' }],
+    });
+    expect(q).toContain(MISSING_DISCIPLINE_TEXT);
+    expect(q).not.toContain(EXHAUSTED_NO_ANSWER_TEXT);
+  });
+
+  it('真实内容逐字节不受影响(占位判定只认两个常量)', async () => {
+    // 含相似字样的真实报告不得被误判
+    const q = await captureBullish({ ...STATE, fundamental_analysis: '（本轮未产出结论，但补充了毛利率）' });
+    expect(q).toContain('（本轮未产出结论，但补充了毛利率）');
+    expect(q).not.toContain(MISSING_DISCIPLINE_TEXT);
   });
 });
