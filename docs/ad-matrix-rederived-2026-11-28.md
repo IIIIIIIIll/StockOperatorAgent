@@ -458,3 +458,39 @@ subagent 独立复核,结论是:**它给出的理由不成立,这一段不该做
 | `FR5×DP8` | `b7dfd84` | `today` 由编排层经 `config` 递入;`src/agents.ts` 对 `gates.ts` 零 import(契约 14 钉住) |
 | `FR5×DP6` | `fbe7fac` | 工具层只报 `closingFallback`,占位文案归 DP5;三个串搬进 `src/degradation.ts` |
 | `FR11×DP9` | `ba0bf52` | `commitSettings()` / `clampWebSearchCalls()` 进 `app/lib/settings.ts`;屏幕只画结果 |
+
+### 12.5 第四格找到了,但不是 §11.4 说的那个:`FR8×DP9` 是记错的格
+
+§12.3 列的 6 个单格解里,`FR3×DP3` / `FR4×DP4` / `FR9×DP9` 是**对角格**
+(行与列是同一件事),按 §11.4 自己立的规矩不可删;`FR8×DP7` 派 scout 核过,
+是**固有格**(FR8.1 的全部实现就是 `loadLastRun`/`saveLastRun`,删掉 DP7 等于删掉功能)。
+剩下 `FR8×DP9` —— 核出来的结论不是"能删",而是**"本来就不该记"**。
+
+**证据**
+
+| 检查 | 结果 |
+|---|---|
+| FR8.2 的实现面(`app/lib/historyController.ts`、`app/lib/runArchive.ts`、`src/runHistory.ts`)import 了哪些 DP9 模块 | **零个** |
+| `HistoryPanel.tsx` 怎么拿到数据 | `RunSummary[]` + 四个回调,全是 typed props |
+| 那真正的箭头指向哪 | 反向:`HistoryPanel`(DP9)←`src/runHistory.ts`(DP7)的 `formatRunClock` / `groupRunsByDay` —— 这是 **FR9 的行** |
+
+也就是说:改 DP9(重画历史面板)不会逼 FR8 的实现改一行;会逼着改的是 FR9 的行,
+而那一格本来就在 FR9 里。FR8 行 `[1,5,7,9,10,11]` → `[1,5,7,10,11]`。
+
+**结果:`38/110 = 34.5%`,`tri = true`,最小阻塞核心为空**(`MATRIX_2026_11_28_R2I`)。
+
+与 §11.4 预言的 38/110 **数字一致**,但第四格完全不同:
+- §11.4 说靠 `FR9×DP7` 花 ~1.5 天换;
+- 实际是靠**一格记账修正**,零代码。
+
+§11.4 少的那个类别是:**记错的格**(mis-recorded cell)—— 它不是"能靠重构删掉",
+而是"从来没存在过"。而 R2D 的求解器只有"可删/不可删"两态,所以它必然绕路去找
+一个 1.5 天的重构。
+
+**这条结论的强度**:完全取决于上面那三个「零 import」事实。如果有人不同意
+「FR8 不等于展示」这个归类,`tri` 就回 false —— 所以它是可反驳的,不是求解器给的。
+
+**顺带记一条给未来的**:`FR2×DP8` 也核过了(`resolveSkipGates` 在 `src/collector.ts`
+里算跳采布尔,由 `runner.collectForWeb` / `deviceCollect` / `deviceYahooCollect`
+各自调用)—— 判**真格**,不是记错:新鲜度决策确实坐在 FR2 的采集入口里。
+要删它得把 `resolveSkipGates` 上提到编排层,那是真重构,不在本轮范围。

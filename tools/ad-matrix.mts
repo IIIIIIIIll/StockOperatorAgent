@@ -137,6 +137,38 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  那里仍只能拿到「已入队」——见 commitSettings 注释里如实声明的平台差异)。
  *
  *  目标四格还剩最后一格:FR9×DP7(DataScreen 的读)。 */
+/** 2026-11-28(九):`FR8×DP9` 是**记错的格**,不是要改的格 —— 零代码改动。
+ *
+ *  证据(scout + 本地复核双层):FR8.2 的全部实现面(`app/lib/historyController.ts`、
+ *  `app/lib/runArchive.ts`、`src/runHistory.ts`)对 DP9 模块**零 import**;
+ *  `HistoryPanel.tsx` 拿的是 `RunSummary[]` + 四个回调(typed props)。
+ *  真正的箭头是反向的:`HistoryPanel`(DP9) import `src/runHistory.ts`(DP7) 的
+ *  `formatRunClock` / `groupRunsByDay` —— 那是 **FR9 的行**,不是 FR8 的。
+ *  FR8 行 `[1,5,7,9,10,11]` → `[1,5,7,10,11]`。
+ *
+ *  结果:**38/110 = 34.5%,`tri = true`,核心为空**。
+ *  与 MATRIX_2026_11_28_R2D 预言的 38/110 数字一致,但第四格不是 §11.4 说的
+ *  `FR9×DP7`(那个的理由已被推翻,见文档 §12.1),而是这一格**记账修正**。
+ *  换句话说:R2D 的答案对在数上、错在因上 —— 它少了一个「记错格」类别。
+ *
+ *  风险声明:若不同意「FR8≠展示」这个归类,`tri` 会回 false。这条结论的强度取决于
+ *  那三个「零 import」事实,而不是求解器本身。 */
+export const MATRIX_2026_11_28_R2I: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2G: DesignMatrix = {
   dpCount: 11,
   rows: {
