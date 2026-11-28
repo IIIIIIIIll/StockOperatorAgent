@@ -12,7 +12,7 @@ import {
   FundamentalAnalysisExpert, InvestmentManager, TechnicalIndicatorAnalyst, TrendAnalysisExpert,
 } from './agents.ts';
 import type { Market } from './market.ts';
-import { billionsEnabled, getCapabilitySwitches } from './switches.ts';
+import { billionsEnabled } from './switches.ts';
 import { ROLE_SPECS, type RoleKind, type RoleSpec } from './roleSpecs.ts';
 
 // ─── 角色注册表（对齐 Python Role dataclass） ─────────────────────────────

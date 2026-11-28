@@ -223,6 +223,46 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  **什么条件下 FR7 该回来**:一旦「决策收敛策略」(辩论/修订轮 + 缺失学科显式声明
  *  + 经理输出契约)真被抽成独立模块,FR7 就有了自己的 DP,那时作为独立行重新登记。
  *  现在它没有,所以不占行。 */
+/** 2026-11-28(十三):六个待裁定格由**三名独立裁定者**判定(reviewer / oracle /
+ *  evidence-auditor,同一准则、不告知我的倾向)。结果**三比零全票**:
+ *
+ *  | 格 | 判决 | 关键证据 |
+ *  |---|---|---|
+ *  | FR5×DP4 | **REAL** | agents.ts:9 import 13 个角色模板;prompt.ts:7,17,25 就是学科边界本身 |
+ *  | FR5×DP11 | **REAL** | committee.ts:50-51 按能力开关决定注册哪些角色;关掉 ANALYST 就少一路学科 |
+ *  | FR9×DP5 | **REAL** | app/App.tsx:110 `reportRoles()` → tab 集与标签随注册表变 |
+ *  | FR6×DP3 | **REAL** | prefetch.ts:13/61-81 用 billionsFormat 决定证据行的字段与截断 |
+ *  | FR5×DP1 | NOT-REAL | agents.ts:14 仅 `import type { Market }`,值由调用方注入 |
+ *  | FR3×DP7 | NOT-REAL | DP3 全模块对 store 只有 `import type`,派生函数一律收参数 |
+ *
+ *  叠加此前单独核实的 `FR11×DP7`(settingsStore.ts:15 → bridgeStorage)。
+ *
+ *  **结构性后果:两团合并成一团。** 新边是 FR5→FR11(开关定角色)、FR5→FR4(模板定行为)、
+ *  FR6→FR3(格式定证据)、FR11→FR8(设置经桥落盘),它们把原来的
+ *  `{FR11,FR2,FR3,FR8}` 与 `{FR5,FR6}` 连成一个 7 人环 `{FR11,FR2,FR3,FR4,FR5,FR6,FR8}`,
+ *  FR4 也被拉进来。核外只剩 FR1(校验)与 FR9(呈现)。
+ *
+ *  也就是说:§12.9 的「两团互不相连」**不成立** —— 那是漏记造成的。
+ *  设计是一个环,不是两个。
+ *
+ *  附带:**三名裁定者一致指出我给的证据有两处是错的**(详见文档 §12.12),
+ *  其中 `src/committee.ts:15` 的 `getCapabilitySwitches` 是**死 import**(全文零调用),
+ *  已删。 */
+export const MATRIX_2026_11_28_R2N: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 5, 6, 10],
+    FR8: [1, 5, 7, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 7, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2M: DesignMatrix = {
   dpCount: 11,
   rows: {
