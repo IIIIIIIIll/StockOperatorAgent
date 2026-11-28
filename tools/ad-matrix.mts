@@ -127,6 +127,32 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *
  *  中间态依旧是核心变宽(→ FR1+FR2+FR3+FR4+FR6+FR8+FR9):剥掉一层表面阻塞后,
  *  底下那层才现出来。四格全切见 MATRIX_2026_11_28_R2D。 */
+/** 2026-11-28(八):FR11×DP9 移除。设置面板不再自己决定「何时落盘/落盘算不算成功/
+ *  数字上限夹到哪」—— 三件事全进 `app/lib/settings.ts`:`commitSettings()`(校验 +
+ *  落盘 + 回报三态)与 `clampWebSearchCalls()`。屏幕只负责画结果。
+ *  FR11 行 `[2,6,9,10,11]` → `[2,6,10,11]`,39/110 = 35.5%。
+ *
+ *  顺带补上一个 audit 找出的静默错:`saveSettings` 由 `void` 改返 `boolean`,
+ *  写失败终于是个可上报的值(web/Android/iOS 真实回写;桌面壳走异步 IPC,
+ *  那里仍只能拿到「已入队」——见 commitSettings 注释里如实声明的平台差异)。
+ *
+ *  目标四格还剩最后一格:FR9×DP7(DataScreen 的读)。 */
+export const MATRIX_2026_11_28_R2G: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2F: DesignMatrix = {
   dpCount: 11,
   rows: {

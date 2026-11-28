@@ -5,16 +5,15 @@ import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
   checkLlmReachability,
-  llmBaseUrlError,
+  clampWebSearchCalls,
+  commitSettings,
   loadSettings,
   missingLlmKeys,
-  saveSettings,
   type ReachabilityResult,
   type SettingsState,
   cleartextHint,
 } from '../lib/settings';
 import { useTheme, type Theme } from '../theme';
-import { WEB_SEARCH_MAX_CALLS_LIMIT } from '../../src/switches';
 
 interface Props {
   onSettingsChange: (s: SettingsState) => void;
@@ -76,8 +75,10 @@ export default function SettingsPanel({ onSettingsChange }: Props) {
   function updateCap(key: keyof SettingsState['caps'], value: number): void {
     // 输入即夹到 1..20:越界值此前会原样落盘,运行时又被 normalizeMaxCalls
     // 回退默认值(54 → 实际 5),面板显示与生效值不一致。
-    if (!Number.isFinite(value)) return;
-    const n = Math.min(WEB_SEARCH_MAX_CALLS_LIMIT, Math.max(1, Math.floor(value)));
+    // 2026-11-28(FR11×DP9):夹值边界搬到 settings.clampWebSearchCalls ——
+    // 「什么值允许被写进设置文件」是持久化语义,不是本屏幕的绘制细节。
+    const n = clampWebSearchCalls(value);
+    if (n === null) return;
     update({ caps: { ...settings.caps, [key]: n } });
   }
 
@@ -85,16 +86,16 @@ export default function SettingsPanel({ onSettingsChange }: Props) {
     update({ keys: { ...settings.keys, [key]: value } });
   }
 
-  /** 保存(仅三键齐全时可用)+ LLM 可达性监测。 */
+  /** 保存 + LLM 可达性监测。
+   *  2026-11-28(FR11×DP9):「能不能落盘、落盘失败怎么算」全部在
+   *  settings.commitSettings 里;本函数只负责把结果画出来并发一次探测。 */
   async function saveAndCheck(): Promise<void> {
-    if (!keysComplete) return; // 缺键:按钮已禁用,双保险
-    // CR-37:scheme 不合法时不保存、不请求——文案与 src/llm.ts 同源
-    const baseUrlError = llmBaseUrlError(settings.keys.llmBaseUrl);
-    if (baseUrlError) {
-      setReach({ ok: false, latencyMs: 0, message: baseUrlError });
+    const commit = commitSettings(settings);
+    if (!commit.ok) {
+      // 缺键时按钮本来就是禁用态,这里是双保险;其余两态是真的失败提示
+      setReach({ ok: false, latencyMs: 0, message: commit.message });
       return;
     }
-    saveSettings(settings);
     const seq = ++seqRef.current; // 本次检测的请求序号(新检查/新配置会使其过期)
     setReach('checking');
     const result = await checkLlmReachability(settings.keys);

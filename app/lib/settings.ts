@@ -6,7 +6,7 @@ import { sanitizeLlmValue, type LlmConfig } from '../../src/llm.ts';
 import * as settingsStore from './settingsStore.ts';
 import { info, warn, error as logError } from '../../src/log.ts';
 import { BILLIONS_DEFAULT_MAX } from '../../src/billionsTools.ts';
-import { normalizeMaxCalls, WEB_SEARCH_DEFAULT_MAX_CALLS, type CapabilitySwitches } from '../../src/switches.ts';
+import { normalizeMaxCalls, WEB_SEARCH_DEFAULT_MAX_CALLS, WEB_SEARCH_MAX_CALLS_LIMIT, type CapabilitySwitches } from '../../src/switches.ts';
 
 export interface SwitchState {
   tdxMcp: boolean; // TDX MCP(实时市场情报)
@@ -146,7 +146,7 @@ export function describeLlmKeys(keys: KeysState): string {
   return parts.join(', ');
 }
 
-export function saveSettings(s: SettingsState): void {
+export function saveSettings(s: SettingsState): boolean {
   // 落盘前净化字符串键:控制字符(含粘贴带入的 NUL)不写进设置文件 —— 否则
   // 下次启动读回的 Base URL 仍带毒(11-04 安卓实测:尾部 NUL → 请求 400/404)
   const clean = (v: string): string => sanitizeLlmValue(v);
@@ -169,7 +169,51 @@ export function saveSettings(s: SettingsState): void {
   // 默认值(空 key → demoLlm 演示模式),且日志里一个字都没有。
   if (!settingsStore.save(JSON.stringify(sanitized))) {
     logError('设置保存失败(配额/只读存储/文件系统未就绪):本次修改重启后会丢失');
+    return false;
   }
+  return true;
+}
+
+/** 网页搜索次数上限的**唯一**夹值口径。
+ *
+ *  2026-11-28(FR11×DP9):原实现在 app/screens/SettingsPanel.tsx 的 updateCap 里
+ *  (`Math.min(LIMIT, Math.max(1, Math.floor(value)))`)。夹值边界是**持久化语义**
+ *  (什义值允许被写进设置文件),不是屏幕的绘制细节 —— 第二个写入口(桌面壳/导入)
+ *  出现时会重复一遍且大概率写成另一个范围,所以收到域层来。 */
+export function clampWebSearchCalls(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  return Math.min(WEB_SEARCH_MAX_CALLS_LIMIT, Math.max(1, Math.floor(value)));
+}
+
+/** 面板「保存」的提交结果。ok=false 时 message 可直接当提示文案。 */
+export type SettingsCommit =
+  | { ok: true }
+  | { ok: false; reason: 'incomplete-keys' | 'invalid-base-url' | 'write-failed'; message: string };
+
+/** 提交(校验 + 落盘 + 回报)。
+ *
+ *  2026-11-28(FR11×DP9):这段判断原先散在 app/screens/SettingsPanel.tsx 的
+ *  `saveAndCheck` 里(`if (!keysComplete) return; if (baseUrlError) {...} saveSettings(...)`)。
+ *  「什么时候算可以落盘、落盘失败了算不算保存成功」是设置域的全部职责 —— 屏幕只该
+ *  把结果画出来。移到这里的另一个好处:它是纯函数,可以在 Node 里测(屏幕上那版
+ *  只能靠跑 Expo 才能验)。
+ *
+ *  平台语义差异(如实声明,不掩盖):web / Android / iOS 的 save() 是同步真实回写,
+ *  `write-failed` 能真的触发;桌面壳经 Electron IPC 异步落盘(setItem 只能返回
+ *  「已入队」),那里拿不到持久化结论 —— 失败仍然只在主进程日志里。这是平台限制,不是
+ *  本函数能补的:要真结论得改桥面为 ack 往返,那是另一个契约。 */
+export function commitSettings(s: SettingsState): SettingsCommit {
+  const miss = missingLlmKeys(s.keys);
+  if (miss.length > 0) {
+    return { ok: false, reason: 'incomplete-keys', message: `缺少 ${miss.join(' / ')},未保存` };
+  }
+  // CR-37:scheme 不合法时不保存、不请求——文案与 src/llm.ts 同源
+  const urlError = llmBaseUrlError(s.keys.llmBaseUrl);
+  if (urlError) return { ok: false, reason: 'invalid-base-url', message: urlError };
+  if (!saveSettings(s)) {
+    return { ok: false, reason: 'write-failed', message: '设置保存失败(存储只读/配额不足),本次修改重启后会丢失' };
+  }
+  return { ok: true };
 }
 
 /** 面板开关(语义 enabled) → 能力开关直映(与旧 DISABLED 语义取反映射等价)。
