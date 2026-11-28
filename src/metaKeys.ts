@@ -42,6 +42,14 @@ export const nameKey = (ticker: string): string => `name:${ticker}`;
  *  上下文里显式告警(§8.1);空串/缺失 ⇒ 已复权。 */
 export const unadjustedKey = (ticker: string): string => `unadjusted:${ticker}`;
 
+/** 每股概览槽陈旧标记 meta 键模板(Yahoo 采集链写,pipeline/DataScreen 读)。
+ *  值 = JSON `{slot: "YYYY-MM-DD"}`,只包含**沿用旧值**的槽及其原采集日
+ *  (mergeOverview 字段级合并的副产物);空串 ⇒ 本次概览全部来自当日采集。
+ *  为什么需要它:`overviewLastUpdate` 只记「最后一次采集日」,而合并后该次概览
+ *  里可能混着几天前的 volume/turnover_rate/PE —— 一个日期盖住两种新鲜度,
+ *  正是「静默错数」的待门(2026-11-27 分析 §8 登记项 2)。 */
+export const overviewStaleKey = (ticker: string): string => `overview-stale:${ticker}`;
+
 /** 历史归档迁移标记 —— 首次启动把 `soa:last-run` 补成第一条历史(只迁一次;
  *  用户清空历史后不得复活)。历史正文/索引不入 meta(见 app/lib/runArchive.ts)。 */
 export const RUN_HISTORY_MIGRATED_KEY = 'soa:runs-migrated';

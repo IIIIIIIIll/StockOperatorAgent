@@ -429,6 +429,16 @@ describe('composeYahooOverview', () => {
     },
   };
 
+  it('amount_source:东财真值优先标 eastmoney;两者皆无标 none(不伪造)', () => {
+    const withAmount = composeYahooOverview(META, SUMMARY, { amount: 5_550_000_000 });
+    expect(withAmount.overview.amount).toBe(5_550_000_000);
+    expect(withAmount.overview.amount_source).toBe('eastmoney');
+    // 无量也无价 → 估算不出 → amount NaN 且来源 none
+    const barren = composeYahooOverview({ symbol: '0700.HK' }, {});
+    expect(barren.overview.amount).toBeNaN();
+    expect(barren.overview.amount_source).toBe('none');
+  });
+
   it('映射表：CN 22 键 + Yahoo 专有键 + capital', () => {
     const { overview, capital } = composeYahooOverview(META, SUMMARY, { firstClose: 300, lastClose: 330 });
     expect(overview.ticker).toBe('0700.HK');
@@ -444,6 +454,9 @@ describe('composeYahooOverview', () => {
     // #97:成交额 = 量×最新价近似(Yahoo 无标准成交额源;旧实现读 regularMarketDayVolume
     // 量字段 → 成交额显示成股数)。15_000_000 × 370.4 = 5_556_000_000。
     expect(overview.amount).toBe(15_000_000 * 370.4);
+    // 成交额来源自标(§8 登记项 4):无 opts.amount 时是估算,值本身带标签,
+    // 未来渲染方不需要猜「这个数是不是真的」。
+    expect(overview.amount_source).toBe('estimate');
     expect(overview.amplitude).toBeCloseTo(((375.2 - 368.8) / 372.6) * 100, 6);
     // HK 口径：换手率/流通市值分母 = 已发行股份（sharesOutstanding），
     // 非 Yahoo floatShares（剔除战略股东，0700.HK 实测 6.21B vs 已发行 9.0B）。

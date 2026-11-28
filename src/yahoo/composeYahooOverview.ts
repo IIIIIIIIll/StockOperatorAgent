@@ -1,7 +1,7 @@
 // 港股/美股概览合成 —— Yahoo chart meta + quoteSummary → 与 CN 22 键对齐的
 // OverviewRow + capital（纯函数，零网络；键名对齐 src/overview.ts）。
 //
-// 键集（CN 22 键全覆盖，另加 Yahoo 专有 5 键，共 27 键）：
+// 键集（CN 22 键全覆盖，另加 Yahoo 专有 6 键，共 28 键）：
 //   CN 对齐：ticker/name/latest_price/change_percent/change_amount/volume/
 //     amount/amplitude/high/low/open_/prev_close/
 //     turnover_rate/pe_dynamic/pb/market_cap/circulating_market_cap/
@@ -108,7 +108,17 @@ export function composeYahooOverview(
   // 文件头)→ 近似 volume×最新价。2026-11-19 起:东财 kline f57 给出真成交额
   // （对账 p50 误差 0.6%）→ opts.amount 优先,缺失/NaN 才走近似。
   const approxAmount = Number.isFinite(volume) && Number.isFinite(priceNum) ? volume * priceNum : NaN;
-  const amount = Number.isFinite(opts?.amount) ? (opts?.amount as number) : approxAmount;
+  const amountFromEm = Number.isFinite(opts?.amount);
+  const amount = amountFromEm ? (opts?.amount as number) : approxAmount;
+  // 成交额来源自标(2026-11-27 分析 §8 登记项 4):Yahoo 无标准成交额字段,
+  // 东财 f57 缺失时 amount = volume×最新价(实测误差 0.6~3%)。旧实现把估算值与
+  // 真值写成同一个键,一旦有人渲染 amount 就无法分辨。
+  // 值本身带来源:'eastmoney'(真值) / 'estimate'(估算) / 'none'(两者皆无)。
+  // 当前树里没有任何渲染面展示成交额(grep 已确认)——这一键是给未来消费方留的门:
+  // 要展示 amount 就必须先看 amount_source。
+  let amountSource: 'eastmoney' | 'estimate' | 'none' = 'none';
+  if (amountFromEm) amountSource = 'eastmoney';
+  else if (Number.isFinite(approxAmount)) amountSource = 'estimate';
 
   const changePctRaw = rawNum(price['regularMarketChangePercent']);
   const changePercent = Number.isFinite(changePctRaw)
@@ -164,6 +174,7 @@ export function composeYahooOverview(
       change_amount: changeAmount,
       volume,
       amount,
+      amount_source: amountSource,
       amplitude: divide(high - low, prevClose) * 100,
       high,
       low,

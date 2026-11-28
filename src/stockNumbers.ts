@@ -94,6 +94,8 @@ export interface StockNumbersInput {
   yahooAnnualJson?: string | null;
   /** 前复权降级原因(unadjusted: meta);'' / 缺省 = 已复权 */
   unadjustedReason?: string | null;
+  /** 概览陈旧槽 JSON(overview-stale: meta 原文);缺省 = 全部当日 */
+  overviewStaleJson?: string | null;
 }
 
 export interface StockNumbers {
@@ -118,6 +120,24 @@ export interface StockNumbers {
   annualReports: PerformanceReport[];
   /** '' = 已复权 */
   unadjustedReason: string;
+  /** 沿用旧值的概览槽 → 那个旧值的采集日(空 = 全部当日) */
+  overviewStale: Record<string, string>;
+}
+
+/** overview-stale: meta → 槽/日期表。损坏/缺键 → {} (不伪造陈旧,也不跌)。 */
+function parseOverviewStale(json: string | null | undefined): Record<string, string> {
+  if (!json) return {};
+  try {
+    const raw: unknown = JSON.parse(json);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 /** 日K + 两个派生百分比的序列(全量,不切片)。
@@ -148,7 +168,7 @@ export function computeStockNumbers(input: StockNumbersInput): StockNumbers {
   const f10Main = f10Text ? parseIndicatorSection(f10Text, '【主要财务指标】') : [];
   const overview: NumbersOverview = {
     ...composeOverview({ ticker, name, snapshot, capital, f10: f10Main, bars, today }),
-    ...(input.overviewPatch ?? {}),
+    ...input.overviewPatch,
   };
   const daily: DailyNumbers[] = computeDailyNumbers(bars, capital, market);
   const indicators = computeAll(indicatorInputOf(bars), input.indicatorShares ?? null);
@@ -170,6 +190,7 @@ export function computeStockNumbers(input: StockNumbersInput): StockNumbers {
     yahooRoePct: yahooProfile && Number.isFinite(yahooProfile.returnOnEquity) ? yahooProfile.returnOnEquity * 100 : NaN,
     annualReports: market === 'cn' ? [] : parseYahooAnnualReports(input.yahooAnnualJson ?? null),
     unadjustedReason: input.unadjustedReason ?? '',
+    overviewStale: parseOverviewStale(input.overviewStaleJson),
   };
 }
 

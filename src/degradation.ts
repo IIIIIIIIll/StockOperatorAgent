@@ -58,3 +58,25 @@ export function queryFailureText(subject: string, detail: string): string {
 export function unadjustedWarning(reason: string): string {
   return `⚠ 复权失败：以下涨跌幅含除权/拆股缺口（${reason}）`;
 }
+
+/** ⚠ 概览降级：<slots> 沿用 <date> 的值 —— 字段级合并保留了旧值的标准警句。
+ *
+ *  为什么需要:mergeOverview 在入参字段无效时保留既有值(防降级 payload 覆盖
+ *  好数据),这是对的行为 —— 但**保留**不等于**当日**:旧值可能是几天前那次
+ *  采集写的。旧实现把它和当日值混在一起输出,`overviewLastUpdate` 又只盖一个
+ *  日期 → 读者无法区分(2026-11-27 分析 §8 登记项 2)。
+ *  本函数把「哪个槽、哪天的值」说清楚;按日期分组,同一句服务提示词与 UI。
+ *  `stale` 为空 → 返回 ''(调用方不必判空)。 */
+export function staleOverviewText(stale: Record<string, string>): string {
+  const byDate = new Map<string, string[]>();
+  for (const [slot, asOf] of Object.entries(stale)) {
+    const row = byDate.get(asOf);
+    if (row) row.push(slot);
+    else byDate.set(asOf, [slot]);
+  }
+  if (!byDate.size) return '';
+  const parts = [...byDate.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([asOf, slots]) => `${[...slots].sort((a, b) => a.localeCompare(b)).join('/')} 沿用 ${asOf}`);
+  return `⚠ 概览降级：${parts.join('；')}（本次采集未提供，非当日值）`;
+}

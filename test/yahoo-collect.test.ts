@@ -1021,6 +1021,51 @@ describe('applyYahooCollectedToStore B3:字段级合并(降级不覆盖既有好
     expect(store.getStock('0700.HK')?.name).toBe('腾讯控股');
   });
 
+  it('陈旧槽标记:沿用旧值时写「哪个槽 / 哪天」,全有效则清空(§8 登记项 2)', () => {
+    // 为什么要单独一个键:overviewLastUpdate 只能盖一个日期,而合并后同一个概览
+    // 里可能混着几天前的值 —— 不区分的话「保留」会被读者当成「当日」。
+    const store = new InMemoryStore();
+    // seedStock 把旧值记在 2026-08-21
+    seedStock(store, { latest_price: 400, pe_dynamic: 12.5, pb: 1.8, volume: 1_000_000 });
+    // 本次采集(日期不同)把 latest_price/volume 弄成无效 → 沿用旧值并记陈旧
+    applyYahooCollectedToStore(
+      store,
+      payload({ latest_price: NaN, pe_dynamic: 14.2, pb: 2.0, volume: NaN }),
+      'hk',
+      new Date('2026-09-01T02:00:00Z'),
+    );
+    const stale = JSON.parse(store.getMeta('overview-stale:0700.HK') ?? '{}') as Record<string, string>;
+    expect(stale.latest_price).toBe('2026-08-21');
+    expect(stale.volume).toBe('2026-08-21');
+    // 本次提供了有效值的槽不算陈旧
+    expect(stale.pe_dynamic).toBeUndefined();
+    expect(stale.pb).toBeUndefined();
+    // 值本身照旧保留(标记不等于丢数据)
+    expect(store.getStock('0700.HK')?.overview?.latest_price).toBe(400);
+
+    // 下一次采集全部有效 → 陈旧标记必须被清掉(否则永久报警)
+    applyYahooCollectedToStore(
+      store,
+      payload({ latest_price: 410, pe_dynamic: 15, pb: 2.2, volume: 2_000_000 }),
+      'hk',
+      new Date('2026-09-02T02:00:00Z'),
+    );
+    expect(store.getMeta('overview-stale:0700.HK')).toBe('');
+  });
+
+  it('同日沿用旧值不算陈旧(同一天重采 → 不报警)', () => {
+    const store = new InMemoryStore();
+    seedStock(store, { latest_price: 400, pe_dynamic: 12.5 });
+    // 与 overviewLastUpdate 同一天
+    applyYahooCollectedToStore(
+      store,
+      payload({ latest_price: NaN, pe_dynamic: 12.5 }),
+      'hk',
+      new Date('2026-08-21T02:00:00Z'),
+    );
+    expect(store.getMeta('overview-stale:0700.HK')).toBe('');
+  });
+
   it('新有效值(有限数值/非空字符串)覆盖旧值', () => {
     const store = new InMemoryStore();
     seedStock(store, { latest_price: 400, pe_dynamic: 12.5, pb: 1.8, currency: 'HKD' });

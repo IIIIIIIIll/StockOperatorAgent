@@ -9,8 +9,8 @@ import FinancialTrendChart from '../components/FinancialTrendChart';
 import { parseCapitalStructure } from '../../src/f10.ts';
 import { computeStockNumbers } from '../../src/stockNumbers.ts';
 import { fmtDate, fmtNumber } from '../../src/format.ts';
-import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
-import { unadjustedWarning } from '../../src/degradation.ts';
+import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
+import { staleOverviewText, unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
 import { parseYahooCapital } from '../../src/yahoo/composeYahooOverview.ts';
 import { ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
@@ -65,6 +65,11 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     () => store.getMeta(unadjustedKey(ticker)) ?? '',
     [ticker, dataVersion],
   );
+  // 概览陈旧槽(§8 登记项 2):mergeOverview 保留了旧值时,该值不是当日的。
+  const overviewStaleJson = React.useMemo(
+    () => store.getMeta(overviewStaleKey(ticker)) ?? '',
+    [ticker, dataVersion],
+  );
 
   // ─── 单一数字出口(公理化分析 §9.5)─────────────────────────────────
   // 本页不再自己调 composeOverview / computeAll / parseIndicatorSection —— 数字统一
@@ -90,8 +95,9 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       yahooProfileJson: market === 'cn' ? null : store.getMeta(yahooProfileKey(ticker)),
       yahooAnnualJson: market === 'cn' ? null : store.getMeta(yahooAnnualKey(ticker)),
       unadjustedReason,
+      overviewStaleJson,
     }),
-    [ticker, market, bars, reports, capital, f10Text, stock, unadjustedReason],
+    [ticker, market, bars, reports, capital, f10Text, stock, unadjustedReason, overviewStaleJson],
   );
   const overview = numbers.overview;
   const profit = numbers.profitability;
@@ -124,21 +130,33 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
   // 旧实现采了但从不展示）。52 周高低/每股收益三市场都有——CN 侧由
   // composeOverview 从日K 与 F10 补齐（2026-11-19 评审遗留的 N/A 格子）。
   // 涨跌幅/60日/YTD 由未复权 bars 算出 → 降级时标签缀 ⚠，指向顶部横幅。
-  const marked = (label: string): string => (unadjustedReason ? `${label} ⚠` : label);
+  // 概览槽陈旧(沿用前几天采集值)→ 对应 cell 同样缀 ⚠(映射按概览键名)。
+  const STALE_CELLS: Record<string, string[]> = {
+    latest_price: ['最新价'],
+    pe_dynamic: ['动态PE'],
+    pb: ['市净率'],
+    eps: ['每股收益'],
+    week_52_high: ['52周高低'],
+    week_52_low: ['52周高低'],
+    dividend_yield: ['股息率'],
+  };
+  const staleLabels = new Set(Object.keys(numbers.overviewStale).flatMap((slot) => STALE_CELLS[slot] ?? []));
+  const marked = (label: string): string => (unadjustedReason || staleLabels.has(label) ? `${label} ⚠` : label);
+  const staleText = staleOverviewText(numbers.overviewStale);
   const overviewCells: Array<[string, string]> = [
-    ['最新价', fmtNumber(overview.latest_price as number, 2)],
+    [marked('最新价'), fmtNumber(overview.latest_price as number, 2)],
     [marked('涨跌幅'), `${fmtNumber(overview.change_percent as number, 2)}%`],
-    ['动态PE', fmtNumber(overview.pe_dynamic as number, 2)],
-    ['市净率', fmtNumber(overview.pb as number, 2)],
+    [marked('动态PE'), fmtNumber(overview.pe_dynamic as number, 2)],
+    [marked('市净率'), fmtNumber(overview.pb as number, 2)],
     [marked('60日'), `${fmtNumber(overview.change_percent_60d as number, 2)}%`],
     [marked('YTD'), `${fmtNumber(overview.change_percent_ytd as number, 2)}%`],
     // 52 周高低:Yahoo 概览槽(hk/us);cn 概览无此键 → N/A
-    ['52周高低', `${fmtNumber(overview.week_52_high as number, 2)} / ${fmtNumber(overview.week_52_low as number, 2)}`],
+    [marked('52周高低'), `${fmtNumber(overview.week_52_high as number, 2)} / ${fmtNumber(overview.week_52_low as number, 2)}`],
     ['货币', marketInfo(market).currency],
-    ['每股收益', fmtNumber(Number(overview.eps), 2)],
+    [marked('每股收益'), fmtNumber(Number(overview.eps), 2)],
   ];
   if (market !== 'cn') {
-    overviewCells.push(['股息率', `${fmtNumber(Number(overview.dividend_yield) * 100, 2)}%`]);
+    overviewCells.push([marked('股息率'), `${fmtNumber(Number(overview.dividend_yield) * 100, 2)}%`]);
   }
 
   // 窗口切片全部从 numbers 派生,memo 键用 numbers(唯一注入依赖)——保持稳定引用,
@@ -165,6 +183,14 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       {unadjustedReason ? (
         <View style={styles.degradedBanner}>
           <Text style={styles.degradedText}>{unadjustedWarning(unadjustedReason)}</Text>
+        </View>
+      ) : null}
+
+      {/* 概览陈旧槽横幅(§8 登记项 2):字段级合并保留了旧值 —— 值仍在,但不是当日的。
+          与提示词块 1 同一句(degradation.staleOverviewText),两面不会漂。 */}
+      {staleText ? (
+        <View style={styles.degradedBanner}>
+          <Text style={styles.degradedText}>{staleText}</Text>
         </View>
       ) : null}
 

@@ -401,4 +401,28 @@ describe('market 分支（S4:turnoverPct/formatStockOutput/trendIndicatorsText/b
     // CN 链不写该键 → 无警告
     expect(buildStockInformation('600036', { store, today: '2026-08-09' })).not.toContain('复权失败');
   });
+
+  it('块 1 概览陈旧警:overview-stale: 非空 → 首行警告并点名槽与日期;空串不输出(§8 登记项 2)', () => {
+    const store = makeStore();
+    store.addDatas('0700.HK', [
+      { date: '2026-08-06', open: 370, close: 380, high: 382, low: 368, volume: 1_000_000, amount: 3.8e8 },
+    ]);
+    store.putStock({
+      ticker: '0700.HK',
+      name: '腾讯控股',
+      overview: { ticker: '0700.HK', name: '腾讯控股', latest_price: 380, pe_dynamic: 14.8, pb: 3.2 },
+      overviewLastUpdate: '2026-08-05',
+      lastDataUpdate: '2026-08-09',
+    });
+    store.setMeta('overview-stale:0700.HK', JSON.stringify({ latest_price: '2026-08-05', volume: '2026-08-05' }));
+    const text = buildStockInformation('0700.HK', { store, today: '2026-08-09', market: 'hk' });
+    expect(text.startsWith('⚠ 概览降级：latest_price/volume 沿用 2026-08-05')).toBe(true);
+    // 标记不等于丢数据：价格照常输出
+    expect(text).toContain('Latest price: 380.00');
+    // 清空后不再输出
+    store.setMeta('overview-stale:0700.HK', '');
+    expect(buildStockInformation('0700.HK', { store, today: '2026-08-09', market: 'hk' })).not.toContain('概览降级');
+    // CN 链不写该键 → 无警告(逐字节不变)
+    expect(buildStockInformation('600036', { store, today: '2026-08-09' })).not.toContain('概览降级');
+  });
 });

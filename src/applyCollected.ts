@@ -29,7 +29,7 @@ import { marketSessionClosed, marketToday } from './gates.ts';
 import { parseCapitalStructure, parseFinanceIndicatorsAllTables } from './f10.ts';
 import { composeReports } from './reports.ts';
 import {
-  capitalKey, f10Key, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
+  capitalKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
 } from './metaKeys.ts';
 
 /** 两链共有的输入(顺序/去重/幂等全部由 store 实现负责)。 */
@@ -72,18 +72,32 @@ export type ApplyInput = CnApplyInput | YahooApplyInput;
 /** B3 字段级合并:新值无效(NaN/undefined/null/缺失)且旧值有效 → 保留旧值,防
  *  部分字段降级(采集失败/字段缺失)覆盖既有好数据。数值槽 Number.isFinite 校验
  *  (0 合法);字符串槽新值空(null/undefined/'')且旧值非空 → 保留旧值。 */
+/** B3 字段级合并的结果:概览本体 + 「哪个槽沿用了哪天的旧值」。
+ *  stale 为空 ⇒ 本次概览全部来自当日采集。 */
+interface MergedOverview {
+  overview: Record<string, number | string>;
+  stale: Record<string, string>;
+}
+
 function mergeOverview(
   incoming: Record<string, number | string>,
   existing: Record<string, unknown> | null | undefined,
-): Record<string, number | string> {
-  const merged: Record<string, number | string> = { ...incoming };
-  if (!existing) return merged;
+  /** 旧值是哪次采集写下的(StockRecord.overviewLastUpdate);未知 → null */
+  existingAsOf: string | null = null,
+  /** 本次采集日;与 existingAsOf 相同 ⇒ 沿用同一天的值,不算陈旧 */
+  today: string | null = null,
+): MergedOverview {
+  const overview: Record<string, number | string> = { ...incoming };
+  const stale: Record<string, string> = {};
+  if (!existing) return { overview, stale };
   for (const [key, oldValue] of Object.entries(existing)) {
-    if (!isUsableOverviewValue(merged[key]) && isUsableOverviewValue(oldValue)) {
-      merged[key] = oldValue as number | string;
+    if (!isUsableOverviewValue(overview[key]) && isUsableOverviewValue(oldValue)) {
+      overview[key] = oldValue as number | string;
+      // 只记「确实跨天」的槽 —— 同日重采沿用旧值不是降级,不该报警。
+      if (existingAsOf && existingAsOf !== today) stale[key] = existingAsOf;
     }
   }
-  return merged;
+  return { overview, stale };
 }
 
 /** overview 槽值是否可用:数值必须有限(0 合法);字符串必须非空;其余类型不可用。 */
@@ -207,13 +221,27 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
   // 全量替换(采集返回全量历史;防 demo 预载数据与真实数据合并混入)
   replaceBars(store, input.ticker, input.bars);
   // B3:字段级合并 —— 降级 payload 不覆盖既有好数据(name 同字符串规则)
+  // 合并同时产出「哪些槽沿用了旧值、哪天」—— 与概览一起落库,否则「保留」会被
+  // 当成「当日」(2026-11-27 分析 §8 登记项 2)。
+  const merged = mergeOverview(
+    input.overview,
+    existing?.overview,
+    existing?.overviewLastUpdate ?? null,
+    today,
+  );
   store.putStock({
     ticker: input.ticker,
     name: input.name || existing?.name || input.ticker,
-    overview: mergeOverview(input.overview, existing?.overview),
+    overview: merged.overview,
     overviewLastUpdate: today,
     lastDataUpdate: nextLastDataUpdate(),
   });
+  // 陈旧槽标记:有就写 JSON,没有就写空串清掉(= 本次概览全部当日)。
+  // 与 unadjusted: 同约定(StoreLike 无 deleteMeta,空串即无标记)。
+  store.setMeta(
+    overviewStaleKey(input.ticker),
+    Object.keys(merged.stale).length ? JSON.stringify(merged.stale) : '',
+  );
   // 业绩报告:季度行 → performance_reports(report_date PK 幂等);年度行 →
   // yahoo-annual: meta(港股 Q4 与 FY 同为 12-31、美股 FY 末日同为 Q4 末日,
   // 同日两行在 PK 上相撞 → 分流,季度序列不被年度行污染且 FY 不丢)。

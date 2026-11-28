@@ -362,6 +362,16 @@ describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间
       .filter((f) => !f.endsWith(path.join('src', 'degradation.ts')));
     expect(offenders, '警句改字只改 src/degradation.ts;其余处一律 import unadjustedWarning').toEqual([]);
   });
+
+  it('概览陈旧槽同样到达 UI(§8 登记项 2 —— 同一类「标记存在但没人读」)', () => {
+    // 同一形态的第三个实例:mergeOverview 的“保留旧值”如果只落库不告知读者,
+    // 界面就把几天前的 volume/PE 当成当日值渲染。
+    const src = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
+    expect(src, 'DataScreen 必须读 overviewStaleKey(ticker)').toContain('store.getMeta(overviewStaleKey(ticker))');
+    expect(src, 'DataScreen 横幅必须调 staleOverviewText(措辞单源)').toContain('staleOverviewText(numbers.overviewStale)');
+    const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
+    expect(pipe, '提示词侧同样要报(否则又是两个系统范围)').toContain('staleOverviewText(numbers.overviewStale)');
+  });
 });
 
 // ─── 契约 10:展示层不得直接 import 组装/时钟模块 ──────────────────────────

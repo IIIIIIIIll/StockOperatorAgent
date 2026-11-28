@@ -139,6 +139,21 @@ describe('三个故意保留的差异(画面上看得见的数字)', () => {
 });
 
 describe('降级标记透传(FR9 与 FR4 同一来源)', () => {
+  it('overviewStaleJson:合法 JSON → 槽/日期表;空串/坏 JSON/数组 → {} (不伪造陈旧)', () => {
+    const base = {
+      ticker: '0700.HK' as const, name: '腾讯控股', market: 'hk' as const,
+      bars: [], reports: [], capital: null, snapshot: null, f10Text: null, today: ELSE,
+    };
+    expect(computeStockNumbers({ ...base, overviewStaleJson: '{"volume":"2026-08-21"}' }).overviewStale)
+      .toEqual({ volume: '2026-08-21' });
+    expect(computeStockNumbers({ ...base, overviewStaleJson: '' }).overviewStale).toEqual({});
+    expect(computeStockNumbers({ ...base, overviewStaleJson: null }).overviewStale).toEqual({});
+    expect(computeStockNumbers({ ...base, overviewStaleJson: '{oops' }).overviewStale).toEqual({});
+    expect(computeStockNumbers({ ...base, overviewStaleJson: '["x"]' }).overviewStale).toEqual({});
+    // 非字符串值被丢弃(类型契约:槽 → 日期字符串)
+    expect(computeStockNumbers({ ...base, overviewStaleJson: '{"volume":42}' }).overviewStale).toEqual({});
+  });
+
   it('unadjustedReason 原样留在返回值里,不在这里拼句子', () => {
     const n = computeStockNumbers({
       ticker: '0700.HK', name: '腾讯控股', market: 'hk',

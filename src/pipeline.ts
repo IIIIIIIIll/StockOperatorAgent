@@ -8,8 +8,8 @@ import type { F10Record } from './f10.ts';
 import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
-import { unadjustedKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
-import { unadjustedWarning } from './degradation.ts';
+import { unadjustedKey, overviewStaleKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
+import { unadjustedWarning, staleOverviewText } from './degradation.ts';
 import { yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
 import { fmtNumber } from './format.ts';
@@ -267,6 +267,7 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
     yahooProfileJson: market !== 'cn' ? store.getMeta(yahooProfileKey(ticker)) : null,
     yahooAnnualJson: market !== 'cn' ? store.getMeta(yahooAnnualKey(ticker)) : null,
     unadjustedReason: store.getMeta(unadjustedKey(ticker)),
+    overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
   });
   const reports = rawReports.map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
   let info = formatStockOutput(ticker, name, numbers.overview, numbers.daily, reports, market);
@@ -279,6 +280,12 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
   // 键的读取已在 computeStockNumbers 内统一(此处只判空拼首行)。
   if (numbers.unadjustedReason) {
     info = unadjustedWarning(numbers.unadjustedReason) + '\n' + info;
+  }
+  // 概览陈旧槽(§8 登记项 2):mergeOverview 保留了旧值时,该值不是当日的。
+  // 与降级警同位置、同风格 —— 读者先知道口径,再看数字。
+  const staleText = staleOverviewText(numbers.overviewStale);
+  if (staleText) {
+    info = staleText + '\n' + info;
   }
 
   // hk/us:Yahoo 画像解析一次,块 1.5(画像文本)与块 3(ROE 回退)共用。
