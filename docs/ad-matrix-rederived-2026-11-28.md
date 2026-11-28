@@ -60,20 +60,23 @@ R1 / R2 / R3 在 8 个具体依赖实例上的对照见 §7。
 | ID | DP | 模块 | 旧表差异 |
 |---|---|---|---|
 | DP1 | 市场模型 | `src/market.ts`, `app/lib/startGuards.ts` | 不变 |
-| DP2 | 采集:源 + 传输 + 落库 | `src/tdx/*`, `src/yahoo/*`, `src/eastmoney/*`, `src/news/googleNews.ts`, `src/webCollect.ts`, `src/applyCollected.ts`, `src/collector.ts`, **`src/prefetch.ts`**, `app/lib/collectorSelection.ts`, `app/lib/proxies.cjs` | +`prefetch.ts`(它从 DP5 搬出来后属于采集) |
+| DP2 | 采集:源 + 传输 + 落库 | `src/tdx/*`, `src/yahoo/*`, `src/eastmoney/*`, `src/news/googleNews.ts`, `src/webCollect.ts`, `src/applyCollected.ts`, `src/collector.ts`, `app/lib/collectorSelection.ts`, `app/lib/proxies.cjs` | **−`prefetch.ts`（2026-11-28 改判到 DP6）** |
 | DP3 | 派生 | `src/{indicators,overview,reports,f10,adjust,chartData,stockNumbers,periods,dailyBars,billionsFormat}.ts`, `src/yahoo/composeYahoo*.ts` | +`stockNumbers`/`periods`/`dailyBars`/`billionsFormat` |
 | DP4 | 上下文组装 | `src/pipeline.ts`, `src/prompt.ts`, **`src/stockInputs.ts`** | +`stockInputs`(§12.2 只在散文里认过它,表里一直没有) |
 | DP5 | 角色图 + 角色注册表 | `src/agents.ts`, `src/committee.ts`, `src/roleSpecs.ts` | 不变 |
-| DP6 | 模型调用 + 工具层 | **`src/llm.ts`, `src/retry.ts`**, `src/{toolLoop,webSearch,mcp,billionsClient,billionsTools,timeout}.ts` | +`llm`/`retry`(旧表完全没有) |
+| DP6 | 模型调用 + 工具层 | **`src/llm.ts`, `src/retry.ts`**, `src/{toolLoop,webSearch,mcp,billionsClient,billionsTools}.ts`, **`src/prefetch.ts`** | +`llm`/`retry`(旧表完全没有);**+`prefetch.ts`（2026-11-28 改判：它是证据预抓，不落库）** |
 | DP7 | 持久化 | `src/store*.ts`, `src/metaKeys.ts`, **`src/lastRun.ts`, `src/runHistory.ts`, `src/storeOps.ts`**, `app/lib/runArchive.ts`, `app/lib/desktopBridge.ts` | +三个模块 |
 | DP8 | 市场日历 + 新鲜度策略 | `src/gates.ts` + 采集侧跳采门 | 不变 |
 | DP9 | 展示 | `app/screens/*`, `app/components/*`, `app/App.tsx`, `src/{chartLayout,chartHtml,format,levels}.ts` | −`events.ts`、+`App.tsx`/`format` |
 | **DP10** | **运行编排 + 事件协议** | `src/events.ts`, `src/progress.ts`, `app/lib/{analysisController,historyController,eventReduce,analysisNotifier,runWatchdog,keepAliveGrace,analysisState}.ts` | **新增。`src/events.ts` 旧表归在「展示」** |
 | **DP11** | **配置 + 能力门 + 组装根** | `app/lib/{settings,settingsStore,capabilities,runner}.ts`, `src/switches.ts`, `src/env.ts` | **新增。旧表没有家,`runner.ts` 被塞进 DP2** |
 
-**不算 DP 的叶子**:`src/format.ts`、`src/degradation.ts`(零政策,被 6 个模块跨 5 个 DP import)、
-`src/dailyBars.ts`、`src/periods.ts`、`src/billionsFormat.ts`、`src/metaKeys.ts`、`src/log.ts`、
-`src/timeout.ts`。
+**不算 DP 的叶子**（2026-11-28 改正：只保留真正零政策且无家的）：`src/degradation.ts`（措辞面，被 6 个模块跨 5 个 DP import）、`src/log.ts`、`src/timeout.ts`（请求级中断工具：**“要不要超时/超多久”由调用方各自传**，模块本身不决定策略）。
+
+~~`src/format.ts`、`src/dailyBars.ts`、`src/periods.ts`、`src/billionsFormat.ts`、`src/metaKeys.ts`~~ ——
+这五个**同时出现在 DP 列表和叶子列表里**，那就是矩阵不可能自洽的根源（同一个模块两边都有家，
+任意一格都能被“它是叶子/它是 DP”两面解释）。现已裁定归 DP：
+`format`→DP9（展示格式）、`dailyBars`/`periods`/`billionsFormat`→DP3（派生）、`metaKeys`→DP7（存储键方案就是持久化决策）。
 
 `src/degradation.ts` 的旧归类是硬伤:旧表把它写进 DP6 并加了个 "(vocabulary only)" 的括号,
 而 `e9ec993` 让 `DataScreen.tsx:13` 直接 import 它 —— **那个括号是唯一让 FR9×DP6 不被记账的东西**。
@@ -400,6 +403,15 @@ view model 只能给 X(FR9, DP9) 加格子 —— 它不可能让任何一个已
 ---
 
 ## 12. 修正(2026-11-28 晚):四格里的 `FR9×DP7` 站不住
+
+> **先读这个。** 本节的顺序是**审计轨迹**,不是结论清单 —— 里面有多条结论后来被自己的
+> 证据推翻（§12.1 推翻 §10.4,§12.6 推翻整条「可三角化」线索,§12.8 推翻 §12.7,
+> §12.11 推翻「矩阵可机械生成」）。
+>
+> **要结论直接跳 §12.9 → §12.11。** 一句话概述:
+> 矩阵是**手维的判断表**,40 格里已确认错过 5 格（4 多/少记 + 1 处 DP 归类）;
+> 「可三角化」这个指标已停用（矩形表没对角线）;
+> **重构请以 import 图 + `test/architecture.test.ts` 的契约作为硬约束**,矩阵只用于排优先级。
 
 §11.4 的四格结论有三个切口已经落地并验证(`FR5×DP8` / `FR5×DP6` / `FR11×DP9`,
 矩阵现为 **39/110 = 35.5%`tri=false`**)。第四格 `FR9×DP7` 在动手前先派了三个
@@ -734,3 +746,76 @@ FR7 那 3 格与 FR5 完全重叠,所以消掉的只是重复;两团耦合与核
 一旦「决策收敛策略」(辩论/修订轮 + 缺失学科的显式声明 + 经理的输出契约)真被抽成
 **独立模块**,FR7 就有了自己的 DP,那时作为独立行重新登记。现在它没有,所以不占行。
 换句话说:折叠不是判决「决策不重要」,而是承认「它目前没有自己的设计参数」。
+
+### 12.11 矩阵**不可能**被机械生成 —— 以及重构该拿什么当硬约束
+
+用户问「能不能确保矩阵现在无懈可击」。答案是:**不能,而且原因不是懒惰。**
+
+我写了生成器 `tools/ad-matrix-gen.mts`:每个 FR 指定实现面种子模块,行 = 种子**直接
+import** 的模块所属 DP。跑出来的结果与手记矩阵**8 行里 8 行不一致**:
+
+```text
+FR    生成                    记录                   差异
+FR1   1                        1                      ✓
+FR11  6,7,11                   2,6,10,11              生成多 [7] 记录多 [2,10]
+FR2   1,2,3,7,8                1,2,3,7,8,11           记录多 [11]
+FR3   1,3,7                    2,3                    生成多 [1,7] 记录多 [2]
+FR4   1,3,4,6,7,9,10           2,3,4                  生成多 [1,6,7,9,10] 记录多 [2]
+FR5   1,2,4,5,6,10,11          5,6,10                 生成多 [1,2,4,11]
+FR6   2,3,6,11                 5,6,10                 生成多 [2,3,11] 记录多 [5,10]
+FR8   1,7,10                   1,5,7,10,11            记录多 [5,11]
+FR9   1,3,7,9,10,11            1,3,5,7,10,11          记录多 [5]
+```
+
+这不是「生成器写错了」,是两个口径本来就不同:
+
+- **生成器回答**:「这条 FR 的实现面代码 import 了哪些 DP 的模块」——精确、可复现。
+- **矩阵想回答**:「这条 FR 的**行为**是否依赖那个 DP 的**决策**」——需要判断。
+
+两者不等价,而且差别很大:FR5 的实现面 import 了 `prompt.ts`(DP4)、`switches.ts`(DP11)、
+`market.ts`(DP1,仅类型)、`prefetch.ts`(DP6) —— 按 import 全算,FR5 会有 7 个格子;
+但真正让 FR5 行为改变的是「提示词模板」(DP4)与「能力开关」(DP11),而 `Market` 类型
+不影响任何行为。**判断不能省。**
+
+#### 这一轮实际落定的三件事
+
+1. **`src/timeout.ts` 归叶子(不是 DP6)** —— 它原先**同时**出现在 DP6 列表和「不算 DP
+   的叶子」里。这就是矩阵不可能自洽的根源:同一个模块两边都有家,任何一格都能被
+   「它是叶子 / 它是 DP」两面解释。裁定后 `FR2×DP6` 那条假边消失(它只来自
+   `webCollect.ts:7` import `abortRequestAfter`)。
+   **同一轮还清掉了另外五个双籍模块**:`format`→DP9、`dailyBars`/`periods`/`billionsFormat`→DP3、
+   `metaKeys`→DP7(存储键方案就是持久化决策)。
+2. **`src/prefetch.ts` 从 DP2 改判到 DP6** —— 这是 `FR6×DP2` 那条假边的**真正根源**。
+   它自己头部写着「acquisition 侧的叶子(与 collector/applyCollected 同层)」,于是被放进采集;
+   但它实际是**证据预抓**给信息面分析师用(`agents.ts:21` import `materialsContext`),
+   全程不写 store。把它判进 DP6 后,「检索证据依赖采集」这条误读自然消失 ——
+   不需要靠「这格不存在」去解释。
+3. **`FR11×DP7` 是真格且先前漏记** —— `app/lib/settingsStore.ts:15` import
+   `bridgeStorage`(`desktopBridge.ts` = DP7)。桌面壳的设置就是经这条桥落盘的。
+
+#### 仍然悬而未决的格子(重构前必须逐条裁定)
+
+生成器与记录不一致的其余行,每一条都需要人判「这是决策依赖还是基础设施"。已知倾向:
+
+| 格 | 倾向 | 判据 |
+|---|---|---|
+| `FR5×DP4` | **真** | `agents.ts:9` 从 `prompt.ts` 取全部角色提示词模板 —— 改模板就是改角色行为 |
+| `FR5×DP11` | **真** | `committee.ts:15` 读 `getCapabilitySwitches()` —— 开关决定哪些角色存在 |
+| `FR5×DP1` | **假** | 只有 `import type { Market }`,值由外部注入 |
+| `FR9×DP5` | **假**(但需核) | 展示层读过 `enabledRoles()` 来决定画哪些 tab,但换来的是「哪些 tab 存在」而非角色行为 |
+| `FR6×DP3` | 待判 | `prefetch.ts` 用 `billionsFormat.ts`(DP3)做格式化 |
+| `FR3×DP7` | 待判 | 派生模块读 store 的键?需逐模块核 |
+
+**这就是「无懈可击」的真实上限**:剩下的每一格都必须经过一次判断,而判断可以错 ——
+本轮已经错过了 5 格。所以:
+
+#### 重构时该拿什么当硬约束
+
+| 用途 | 用什么 | 为什么可靠 |
+|---|---|---|
+| 「改这个模块会崩哪些地方」 | **import 图**(`tools/ad-matrix-gen.mts` 已在抽) | 机械、精确、可复现 |
+| 「不许出现某类依赖」 | **`test/architecture.test.ts` 的 26 条契约** | 有断言,回归会红 |
+| 「先动哪里收益大」 | 本矩阵(判断表) | 只能排优先级,不能当证明 |
+
+**结论:矩阵不是无懈可击,也不可能是 —— 它是一张带证据的判断表。**
+拿它排优先级可以;拿它当「已证明解耦」会重演本页记录的那些错误。
