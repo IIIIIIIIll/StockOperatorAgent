@@ -108,6 +108,56 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *
  *  密度 44/110 = 40.0%(降前 54/121 = 44.6%)。降的是**定义开销**,不是耦合。
  *  约束不进矩阵 —— 它靠测试强制(契约 10-13 就是约束强制),不靠扇入计量。 */
+/** 2026-11-28(四):**FR11 修正后的矩阵**。审计发现 FR11 的两格是端口不是格子:
+ *  FR11×DP5(开关枚举的源是 DP11 的 `CapabilitySwitches`,DP5 只是消费者;FR11 侧零 import)
+ *  FR11×DP7(FR11 走自己拥有的 `SettingsStorageLike`/`RnFileLike` 端口,信封在端口后)。
+ *  密度 44/110 → **42/110 = 38.2%**,最小阻塞核心**一字不变**(FR2+FR4+FR5+FR9+FR11)。
+ *  把 FR11 拆成两个子 FR 也没用:45/121 = 37.2%,核心不变。 */
+export const MATRIX_2026_11_28_R2C: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 8, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 9, 10, 11],
+  },
+};
+
+/** 2026-11-28(五):**目标矩阵** —— 切掉四格后设计可三角化。
+ *
+ *  切的是 FR5×DP6、FR5×DP8、FR9×DP7、FR11×DP9。这四条都在本仓已有前期方案:
+ *  - FR5×DP8:`today` 注入 `buildSystemText`(agents.ts:262 不再读时钟) ~2 h
+ *  - FR5×DP6:`toolLoop` 不再把占位文案写进角色报告 ~40 min
+ *  - FR9×DP7:把 `DataScreen` 的读搬出去(DATA 层组装) ~1.5 d
+ *  - FR11×DP9:把 commit/落盘语义从 `SettingsPanel` 搬进 `settings.ts` ~2–4 h
+ *
+ *  结果:38/110 = 34.5%,**tri = true**。这是整轮分析的产出:设计能三角化,
+ *  代价是四个已定方案的改动(合计 ~2–3 天),不是无止境的解耦。
+ *
+ *  最小割搜索的完整结果:删 1 格无解、删 2 格无解、删 3 格有 42 解但**每个都含对角格**
+ *  (不可删,扣除后 0 个),删 4 格有 20 解且全部可行。 */
+export const MATRIX_2026_11_28_R2D: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 9, 10, 11],
+    FR11: [2, 6, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2B: DesignMatrix = {
   dpCount: 11,
   rows: {
@@ -312,6 +362,7 @@ if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   // 11×11 的 R2 矩阵要枚举 39.9M 个排列(比 9! 大 110 倍),默认不跑。
   const all: Array<readonly [string, DesignMatrix]> = process.env.AD_FULL === '1'
     ? [
+      ['2026-11-28-R2D', MATRIX_2026_11_28_R2D],
       ['2026-11-28-R2B', MATRIX_2026_11_28_R2B],
       ['2026-11-28-R2', MATRIX_2026_11_28_R2],
     ]
