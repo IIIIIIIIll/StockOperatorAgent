@@ -7,10 +7,10 @@
 import { ChatPromptTemplate, MessagesPlaceholder } from '@langchain/core/prompts';
 import type { RunnableLike } from '@langchain/core/runnables';
 import { system_prompt, marketPromptRules, marketAccountingNote, ACCOUNTING_CONVENTION_NOTE, fundamental_analysis_expert_message, trend_analysis_expert_message, technical_indicator_analyst_message, information_analyst_message, bullish_trader_message, bearish_trader_message, bullish_revise_message, bearish_revise_message, investment_manager_message } from './prompt.ts';
-import { getLastBusinessDay, marketToday } from './gates.ts';
 // P3(评审 2026-11-09):这三个格式化函数与 src/billionsTools.ts 曾各存一份且已双向
 // 分叉(数组守卫/date 判空两版不一致)。现统一由 src/billionsFormat.ts 提供 ——
 // 2026-11-28 起它们只被 src/prefetch.ts 使用(本文件不再拼素材分节)。
+// 本文件自 2026-11-28(FR5×DP8)起也不再 import gates.ts —— 日期由编排层递入。
 import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
 import { invokeWithTools, NO_CONCLUSION_TEXT, promptReportText, type ToolLike } from './toolLoop.ts';
@@ -43,6 +43,30 @@ export interface CompleteOptions {
   nodeName?: string;
 }
 
+/** 角色的运行期上下文(config 袋)。
+ *
+ *  2026-11-28(FR5×DP8):`today` 由**编排层**算好递进来(events.ts 已过
+ *  `getLastBusinessDay` 回溯),角色层不再读时钟 —— src/agents.ts 自此对
+ *  `gates.ts` 零 import。为什么放 config 而不是加构造器参数:config 本来就是
+ *  运行期袋子(`signal` 已在里面),加一个字段不会拖 20 多个子类构造器签名。 */
+export interface AgentRuntimeContext {
+  signal?: AbortSignal;
+  /** YYYY-MM-DD,**已过 biz-day 回溯**。缺失/格式错 → 构造即抛(见 buildSystemText)。 */
+  today?: string;
+}
+
+/** 角色构造时必读的数字**字形**校验:缺了 or 传错值就直接死,不要渲染成
+ *  `{current_date}` 里的怪东西(这个字段投进提示词后没人再看第二眼)。 */
+function requireToday(today: unknown): string {
+  if (typeof today !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    throw new Error(
+      `AgentNode 需要 config.today(YYYY-MM-DD):{current_date} 自 2026-11-28 起由编排层注入`
+      + `(FR5×DP8),角色不再读时钟。收到:${String(today)}`,
+    );
+  }
+  return today;
+}
+
 export class AgentNode {
   protected llm: unknown; // prompt.pipe(llm) 链
   protected boundLlm: LlmLike;
@@ -50,6 +74,8 @@ export class AgentNode {
   protected progressUpdater: ProgressUpdater | null;
   protected tools: ToolLike[];
   protected readonly market: Market;
+  /** 市场本地业务日(YYYY-MM-DD,已过 biz-day 回溯)—— 编排层递入,本层不读时钟。 */
+  protected readonly today: string;
 
   constructor(
     llm: LlmLike,
@@ -59,7 +85,7 @@ export class AgentNode {
     roleMessage: string,
     market: Market = 'cn',
   ) {
-    const systemText = buildSystemText(roleMessage, market);
+    const systemText = buildSystemText(roleMessage, market, requireToday((config as AgentRuntimeContext | undefined)?.today));
     const prompt = ChatPromptTemplate.fromMessages([
       ['system', systemText],
       new MessagesPlaceholder('query'),
@@ -86,13 +112,14 @@ export class AgentNode {
     this.progressUpdater = progressUpdater;
     this.tools = tools;
     this.market = market;
+    this.today = requireToday((config as AgentRuntimeContext | undefined)?.today);
   }
 
   /** 第二条链（对抗修订轮）：复用构造时已绑定实例（双链共享）。
  *  返回类型用 RunnableLike（而不是 unknown）：调用方 streamOrInvoke 只看
  *  invoke/stream 两个可选成员，这里就是那条契约。 */
   buildChain(roleMessage: string, llm?: LlmLike): RunnableLike {
-    const systemText = buildSystemText(roleMessage, this.market);
+    const systemText = buildSystemText(roleMessage, this.market, this.today);
     const prompt = ChatPromptTemplate.fromMessages([
       ['system', systemText],
       new MessagesPlaceholder('query'),
@@ -249,7 +276,7 @@ function expertReportsBlock(state: StateLike): string {
  *  accounting 修正(2026-11-19):基本面分析师模板里那句「财务信息是当年的
  *  累加后数据」对 hk/us 是错的(本链报表为单期口径)→ 按市场替换;cn 回原文,
  *  逐字节不变。 */
-function buildSystemText(roleMessage: string, market: Market): string {
+function buildSystemText(roleMessage: string, market: Market, today: string): string {
   const rules = marketPromptRules(market);
   return system_prompt
     .replace(
@@ -259,7 +286,7 @@ function buildSystemText(roleMessage: string, market: Market): string {
         .replace(ACCOUNTING_CONVENTION_NOTE, marketAccountingNote(market)),
     )
     .replace('{market_rules}', rules.market_rules)
-    .replace('{current_date}', getLastBusinessDay(marketToday(market)));
+    .replace('{current_date}', today);
 }
 
 /** 图前 enrichment 组装的数据文本（build_stock_information 输出）。 */

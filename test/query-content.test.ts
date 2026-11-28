@@ -57,7 +57,8 @@ function makeCapturingLlm(): { llm: unknown; calls: Array<{ route: string; query
 
 async function runCapture() {
   const { llm, calls } = makeCapturingLlm();
-  const graph = makeInvestmentCommittee({ configurable: { thread_id: 'q1' } }, null, llm as never);
+  // 2026-11-28(FR5×DP8):角色不再读时钟 —— config.today 是构造角色的必需品。
+  const graph = makeInvestmentCommittee({ configurable: { thread_id: 'q1' }, today: '2026-08-07' }, null, llm as never);
   const stream = await graph.stream(
     { messages: [], target_stock_ticker: TICKER, stock_information: STOCK_INFO },
     { configurable: { thread_id: 'q1' } },

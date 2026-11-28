@@ -11,6 +11,9 @@ function syncSwitches(): void {
   setCapabilitySwitches(fromEnv());
 }
 
+/** 2026-11-28(FR5×DP8):角色构造时必读 config.today —— {current_date} 不再自读时钟。 */
+const TODAY = '2026-08-07';
+
 // 路由式假 LLM（对齐 Python 集成测试约定：按 system 消息独有短语路由）
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -66,7 +69,7 @@ async function runGraph(env: Record<string, string | undefined>, deps?: Committe
   }
   syncSwitches(); // env 修改后配置面反推同步
   try {
-    const graph = makeInvestmentCommittee({ configurable: { thread_id: '1' } }, null, makeRoutingLlm(makeRouter()) as never, undefined, deps);
+    const graph = makeInvestmentCommittee({ configurable: { thread_id: '1' }, today: TODAY }, null, makeRoutingLlm(makeRouter()) as never, undefined, deps);
     const chunks: Record<string, unknown>[] = [];
     const stream = await graph.stream({
       messages: [],
@@ -298,7 +301,7 @@ describe('deps.market 接线（S4:工厂透传 AgentNode 提示词）', () => {
         return makeRouter()(text);
       }) as never;
       const graph = makeInvestmentCommittee(
-        { configurable: { thread_id: '1' } }, null, capturingRouter, undefined,
+        { configurable: { thread_id: '1' }, today: TODAY }, null, capturingRouter, undefined,
         { market: 'hk' },
       );
       const stream = await graph.stream({
@@ -337,7 +340,7 @@ describe('deps.market 接线（S4:工厂透传 AgentNode 提示词）', () => {
         return makeRouter()(text);
       }) as never;
       const graph = makeInvestmentCommittee(
-        { configurable: { thread_id: '1' } }, null, capturingRouter, undefined, undefined,
+        { configurable: { thread_id: '1' }, today: TODAY }, null, capturingRouter, undefined, undefined,
       );
       const stream = await graph.stream({
         messages: [],

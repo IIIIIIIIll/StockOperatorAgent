@@ -13,6 +13,9 @@ import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
 import { prefetchMaterials } from '../src/prefetch.ts';
 import { EXHAUSTED_NO_ANSWER_TEXT, MISSING_DISCIPLINE_TEXT, NO_CONCLUSION_TEXT } from '../src/toolLoop.ts';
 
+/** 2026-11-28(FR5×DP8):角色不再读时钟,日期由编排层递入。 */
+const RT = { today: '2026-08-07' };
+
 function stubLlm() {
   const fn = async () => ({ content: 'ok' });
   (fn as unknown as { invoke: unknown }).invoke = fn;
@@ -43,7 +46,7 @@ async function captureBullish(state: Record<string, unknown>): Promise<string> {
       return {};
     }
   }
-  await new Cap(stubLlm() as never, {}).bullish_trader(state);
+  await new Cap(stubLlm() as never, RT).bullish_trader(state);
   return captured;
 }
 
@@ -55,7 +58,7 @@ async function captureBearish(state: Record<string, unknown>): Promise<string> {
       return {};
     }
   }
-  await new Cap(stubLlm() as never, {}).bearish_trader(state);
+  await new Cap(stubLlm() as never, RT).bearish_trader(state);
   return captured;
 }
 
@@ -67,7 +70,7 @@ async function captureInvestment(state: Record<string, unknown>): Promise<string
       return {};
     }
   }
-  await new Cap(stubLlm() as never, {}).investment_manager(state);
+  await new Cap(stubLlm() as never, RT).investment_manager(state);
   return captured;
 }
 
@@ -164,7 +167,7 @@ async function captureInformation(
     }
     // 2026-11-28(FR4×DP5):素材由编排层拓好后传入,角色不再自己发起拓取。
     const materials = prefetchMaterials('600036', { searcher: searcher as never });
-    const analyst = new Cap(stubLlm() as never, {}, null, materials);
+    const analyst = new Cap(stubLlm() as never, RT, null, materials);
     await analyst.information_analyst({ target_stock_ticker: '600036', stock_information: 'S' });
     return captured;
   } finally {

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
 import { BillionsInformationAnalyst, BullishTrader, FundamentalAnalysisExpert, InvestmentManager, type CompleteOptions } from '../src/agents.ts';
 import { fundamental_analysis_expert_message } from '../src/prompt.ts';
-import { getLastBusinessDay, marketToday } from '../src/gates.ts';
 import { BillionsApiError, BillionsClient, type SearchOptions } from '../src/billionsClient.ts';
 import type { SearchResult } from '../src/webSearch.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
@@ -15,6 +14,9 @@ import { isAbortError } from '../src/timeout.ts';
 function syncSwitches(): void {
   setCapabilitySwitches(fromEnv());
 }
+
+/** 运行期上下文:2026-11-28(FR5×DP8)起角色不再读时钟,日期由编排层递入。 */
+const RT = { today: '2026-08-07' };
 
 function stubLlm() {
   const fn = async () => new AIMessage({ content: 'ok' });
@@ -75,7 +77,7 @@ async function runAnalyst(
       client,
       signal: (config as { signal?: AbortSignal } | undefined)?.signal,
     });
-    const analyst = new CapturingAnalyst(stubLlm() as never, config, updater, materials);
+    const analyst = new CapturingAnalyst(stubLlm() as never, { ...RT, ...(config as object) }, updater, materials);
     await analyst.information_analyst({ target_stock_ticker: '600036', stock_information: 'dummy info' });
     return { query: analyst.captured ?? '', calls, progress };
   } finally {
@@ -270,14 +272,14 @@ describe('BillionsInformationAnalyst 亿信预抓（R1/R2,离线注入 fake clie
 describe('bind_tools fallback (AC5)', () => {
   it('llm without bindTools → no binding, construction does not throw', () => {
     const llm = stubLlm() as unknown as { invoke(): Promise<AIMessage> }; // 无 bindTools
-    const agent = new BullishTrader(llm as never, {});
+    const agent = new BullishTrader(llm as never, RT);
     expect(agent).toBeTruthy();
   });
 
   it('bindTools throws (NotImplementedError-style) → fallback to direct call', async () => {
     const llm = stubLlm();
     llm.bindTools = () => { throw new Error('bindTools not supported'); };
-    const agent = new BullishTrader(llm as never, {}, null, [{ name: 'web_search', invoke: () => 'r' }]);
+    const agent = new BullishTrader(llm as never, RT, null, [{ name: 'web_search', invoke: () => 'r' }]);
     expect(agent).toBeTruthy();
   });
 
@@ -286,14 +288,14 @@ describe('bind_tools fallback (AC5)', () => {
     const llm = stubLlm();
     llm.bindTools = (tools) => { bound = tools; return llm; };
     const tools = [{ name: 'web_search', invoke: () => 'r' }];
-    const agent = new BullishTrader(llm as never, {}, null, tools);
+    const agent = new BullishTrader(llm as never, RT, null, tools);
     expect(agent).toBeTruthy();
     expect(bound).toBe(tools);
   });
 
   it('expert ignores tools (no bindTools path)', () => {
     const llm = stubLlm();
-    const agent = new BullishTrader(llm as never, {}, null, []);
+    const agent = new BullishTrader(llm as never, RT, null, []);
     expect(agent).toBeTruthy();
   });
 });
@@ -307,7 +309,7 @@ describe('completeExpert 流式状态发射 (D6)', () => {
       pushDelta: (node: string, delta: string) => events.push({ kind: 'delta', node, delta }),
       pushStatus: (node: string, status: string) => events.push({ kind: 'status', node, status }),
     };
-    const agent = new FundamentalAnalysisExpert(stubLlm() as never, {}, updater);
+    const agent = new FundamentalAnalysisExpert(stubLlm() as never, RT, updater);
     await agent.completeExpert('q', 'fundamental_analysis', {
       startMsg: 's', doneMsg: 'd', logLabel: 'l', nodeName: 'fundamental_analysis_expert',
     });
@@ -328,7 +330,7 @@ describe('completeExpert 流式状态发射 (D6)', () => {
       pushStatus: () => { throw new Error('boom'); },
     };
     // 构造即传入抛错 updater:safePush*/pushReport 全部降级,报告仍产出
-    const agent = new FundamentalAnalysisExpert(stubLlm() as never, {}, throwing);
+    const agent = new FundamentalAnalysisExpert(stubLlm() as never, RT, throwing);
     const out = await agent.completeExpert('q', 'fundamental_analysis', {
       startMsg: 's', doneMsg: 'd', logLabel: 'l', nodeName: 'fundamental_analysis_expert',
     });
@@ -359,46 +361,50 @@ async function captureSystemText(
   return captured;
 }
 
+// 2026-11-28(FR5×DP8):这三条从「从真实时钟重算一遍」改成「注入的日期原样落地」。
+// 它们不再证明「prompt 用的是市场本地日」—— 那个路由证明搬到了
+// test/analysis-controller.test.ts 的 hk/us 兄弟用例(它断言同一瞬间两个市场不同日)。
+// 这里只钉剩下的那一半:注入什么就渲染什么,且没有占位残留。
 describe('AgentNode market 提示词（S4）', () => {
-  it('cn 缺省:壳 + 角色消息 + current_date,与改造前逐字节相同(零占位残留)', async () => {
-    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}));
+  it('cn 缺省:壳 + 角色消息 + 注入日期,零占位残留', async () => {
+    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT));
     expect(text).toBe(
-      `必须使用提供的真实数据进行分析，不允许编造任何数据！${fundamental_analysis_expert_message}当前日期：${getLastBusinessDay(marketToday('cn'))}。`,
+      `必须使用提供的真实数据进行分析，不允许编造任何数据！${fundamental_analysis_expert_message}当前日期：${RT.today}。`,
     );
     expect(text).not.toContain('{market_rules}');
     expect(text).not.toContain('{market_cycle}');
   });
 
-  it('hk:market_rules 注入,current_date 按港股时区', async () => {
-    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null, 'hk'));
+  it('hk:market_rules 注入,日期原样落地', async () => {
+    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT, null, 'hk'));
     expect(text).toContain('本次分析对象为港股。注意：港股实行 T+2 交收、无日涨跌幅限制、交易时段 9:30-12:00/13:00-16:00（半日市 12:00 收市）；财报以半年报+年报为主（部分公司自愿披露季报）；报价货币为港币。');
-    expect(text).toContain(`当前日期：${getLastBusinessDay(marketToday('hk'))}。`);
+    expect(text).toContain(`当前日期：${RT.today}。`);
     expect(text).not.toContain('{market_rules}');
   });
 
   it('us:market_rules 注入', async () => {
-    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null, 'us'));
+    const text = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT, null, 'us'));
     expect(text).toContain('本次分析对象为美股。注意：美股实行 T+1 交收、无日涨跌幅限制；存在盘前盘后交易；财报为季度制；报价货币为美元；注意拆股/合股与 ADR 对价格序列的影响。');
-    expect(text).toContain(`当前日期：${getLastBusinessDay(marketToday('us'))}。`);
+    expect(text).toContain(`当前日期：${RT.today}。`);
   });
 
   it('经理 cn:market_cycle 替换为逐字节原文;hk/us 各自文案', async () => {
-    const cn = await captureSystemText((llm) => new InvestmentManager(llm as never, {}));
+    const cn = await captureSystemText((llm) => new InvestmentManager(llm as never, RT));
     expect(cn).toContain('- 考虑中国市场的特殊周期性');
     expect(cn).not.toContain('{market_cycle}');
-    const hk = await captureSystemText((llm) => new InvestmentManager(llm as never, {}, null, [], 'hk'));
+    const hk = await captureSystemText((llm) => new InvestmentManager(llm as never, RT, null, [], 'hk'));
     expect(hk).toContain('- 考虑港股市场的特殊周期性（T+2 交收、无涨跌停限制、港币计价）');
-    const us = await captureSystemText((llm) => new InvestmentManager(llm as never, {}, null, [], 'us'));
+    const us = await captureSystemText((llm) => new InvestmentManager(llm as never, RT, null, [], 'us'));
     expect(us).toContain('- 考虑美股市场的特殊周期性（T+1 交收、无涨跌停限制、美元计价、盘前盘后交易与财报季效应）');
   });
 
   it('财务口径提示按市场替换:cn 原文字面不变,hk/us 换为单期口径', async () => {
-    const cn = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null));
+    const cn = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT, null));
     expect(cn).toContain('- 注意财务信息中是当年的累加后数据，需要对应调整');
-    const hk = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null, 'hk'));
+    const hk = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT, null, 'hk'));
     expect(hk).not.toContain('注意财务信息中是当年的累加后数据');
     expect(hk).toContain('本数据集港股财务为单期口径');
-    const us = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null, 'us'));
+    const us = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, RT, null, 'us'));
     expect(us).not.toContain('注意财务信息中是当年的累加后数据');
     expect(us).toContain('本数据集美股财务为单季口径');
   });

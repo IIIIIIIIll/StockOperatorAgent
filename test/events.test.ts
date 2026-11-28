@@ -397,3 +397,43 @@ describe('describeError(聚合异常解包)', () => {
     expect(describeError('raw')).toBe('raw');
   });
 });
+
+// ─── {current_date} 的注入与回溯(2026-11-28,FR5×DP8) ─────────────────────
+// 角色层不再读时钟:events.ts 把 getLastBusinessDay(opts.today) 放进 config。
+// 这条覆盖的正是 audit 点名的风险 —— 「周末回溯」如果没人施加,提示词会静默
+// 把周日当成今天,而**没有任何测试会红**。这里让它红。
+describe('角色系统提示的 {current_date}(FR5×DP8:编排层注入)', () => {
+  /** 捕获每次 LLM 调用收到的 system 消息,同时按短语路由降级给 stubLlm。 */
+  function capturingLlm(): { llm: unknown; sys: string[] } {
+    const sys: string[] = [];
+    const base = stubLlm() as unknown as (p: unknown) => Promise<AIMessage>;
+    const fn = async (payload: unknown) => {
+      const list = Array.isArray(payload)
+        ? payload
+        : ((payload as { messages?: unknown[] }).messages ?? []);
+      const m = (list as Array<{ _getType?: () => string; content?: unknown }>).find((x) => x._getType?.() === 'system');
+      if (m) sys.push(String(m.content));
+      return base(payload);
+    };
+    (fn as unknown as { invoke: unknown }).invoke = fn;
+    return { llm: fn, sys };
+  }
+
+  it('周日 → 提示词拿到的是上一个工作日(周五),不是周日', async () => {
+    const { llm, sys } = capturingLlm();
+    const runner = createPipelineRunner(seededStore());
+    await runner.run('600036', { today: '2026-08-09', llm }); // 2026-08-09 = 周日
+    expect(sys.length).toBeGreaterThan(0);
+    for (const s of sys) {
+      expect(s).toContain('当前日期：2026-08-07。'); // 周五
+      expect(s).not.toContain('当前日期：2026-08-09。');
+    }
+  });
+
+  it('工作日 → 原样落地(不做多余平移)', async () => {
+    const { llm, sys } = capturingLlm();
+    const runner = createPipelineRunner(seededStore());
+    await runner.run('600036', { today: '2026-08-10', llm }); // 周一
+    expect(sys.every((s) => s.includes('当前日期：2026-08-10。'))).toBe(true);
+  });
+});

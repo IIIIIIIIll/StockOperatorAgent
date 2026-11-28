@@ -474,3 +474,26 @@ describe('契约 13:提示词组装不得读时钟(FR4×DP8)', () => {
     expect(pipe, 'today?: string 会让调用方静默落回未知日期').toMatch(/\btoday: string;/);
   });
 });
+
+// ─── 契约 14:角色不得读时钟(FR5×DP8) ─────────────────────────────────
+// 2026-11-28:`{current_date}` 的值从 `getLastBusinessDay(marketToday(market))`
+// 改为由编排层经 config 递入(events.ts 算好 biz-day 回溯)。本契约钉两半:
+//   ① src/agents.ts 不得再从 gates.ts 拿时钟(否则 FR5×DP8 回归);
+//   ② 编排层必须真的施加回溯 —— 否则周末会静默变成「今天」,而没有任何测试会红
+//      (test/events.test.ts 的周日用例是那条的正面证据)。
+describe('契约 14:角色不得读时钟(FR5×DP8)', () => {
+  const agents = stripComments('src/agents.ts').map((l) => l.text).join('\n');
+
+  it('src/agents.ts 不 import gates.ts,也不调 marketToday/getLastBusinessDay', () => {
+    expect(agents, 'today 由编排层经 config 递入;角色自己读表即 FR5×DP8 回归')
+      .not.toMatch(/from '\.\/gates\.ts'/);
+    expect(agents).not.toMatch(/\bmarketToday\b/);
+    expect(agents).not.toMatch(/\bgetLastBusinessDay\b/);
+  });
+
+  it('编排层是唯一施加业务日回溯的地方', () => {
+    const events = fs.readFileSync('src/events.ts', 'utf8');
+    expect(events, 'events.ts 必须把 getLastBusinessDay(opts.today) 放进 config')
+      .toMatch(/getLastBusinessDay\(\s*opts\.today\s*\)/);
+  });
+});

@@ -51,7 +51,7 @@ function stubLlm(): never {
 async function runComplete(script: Array<() => AIMessage>) {
   const updater = makeUpdater();
   // 真实调用走 chain 注入;构造期 llm 仅进 prompt.pipe 组合
-  const agent = new AgentNode(stubLlm(), {}, updater, [{ name: 'web_search', invoke: () => 'r' }], '测试角色');
+  const agent = new AgentNode(stubLlm(), { today: '2026-08-07' }, updater, [{ name: 'web_search', invoke: () => 'r' }], '测试角色');
   const out = await agent.completeWithTools('查询', 'bullish_opinions', {
     startMsg: '开始',
     doneMsg: '结束',

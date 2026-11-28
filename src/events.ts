@@ -11,6 +11,7 @@ import { enabledRoles, makeInvestmentCommittee, type Role } from './committee.ts
 import { makeLlm } from './llm.ts';
 import type { BillionsClient } from './billionsClient.ts';
 import { prefetchMaterials } from './prefetch.ts';
+import { getLastBusinessDay } from './gates.ts';
 import type { Market } from './market.ts';
 import type { ProgressUpdater, RoleStatus } from './progress.ts';
 import type { PipelineDeps } from './pipeline.ts';
@@ -233,7 +234,14 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
         // 2. 委员会(事件经 updater 实时发射)
         // signal 进 RunnableConfig:ChatOpenAI 从 runnableConfig.signal 取信号
         // (@langchain/core chat_models) → OpenAI SDK 取消 socket。
-        const config = { ...(opts.config as Record<string, unknown> | undefined ?? { configurable: { thread_id: '1' } }), signal };
+        // 2026-11-28(FR5×DP8):`today` 也走这条口子 —— 角色系统提示里的
+        // {current_date} 要的是**已过 biz-day 回溯**的日期(周六/周日 → 周五),
+        // 而 pipeline 要的是当天;两个值不同,所以在这里分开算。
+        const config = {
+          ...(opts.config as Record<string, unknown> | undefined ?? { configurable: { thread_id: '1' } }),
+          signal,
+          today: getLastBusinessDay(opts.today),
+        };
         const llm = opts.llm ?? makeLlm();
         // 信息面素材预抓:在**建图前**起 promise —— 抓取发生在编排层,不在角色里
         // (2026-11-28,FR4×DP5)。仍然与其它专家的 LLM 调用并行:promise 立刻启程,

@@ -113,6 +113,29 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  FR11×DP7(FR11 走自己拥有的 `SettingsStorageLike`/`RnFileLike` 端口,信封在端口后)。
  *  密度 44/110 → **42/110 = 38.2%**,最小阻塞核心**一字不变**(FR2+FR4+FR5+FR9+FR11)。
  *  把 FR11 拆成两个子 FR 也没用:45/121 = 37.2%,核心不变。 */
+/** 2026-11-28(六):FR5×DP8 移除。`{current_date}` 改为编排层经 `config.today` 递入
+ *  (`events.ts` 施加 `getLastBusinessDay(opts.today)`),`src/agents.ts` 对 `gates.ts`
+ *  零 import(契约 14 钉住)。FR5 行 `[5,6,8,10]` → `[5,6,10]`。
+ *
+ *  **注意中间态**:这是四格目标集的第一格。只切一格时核心会**变宽**(5 → 7 行,
+ *  FR1 入核)—— 这不是退步,是前面反复见过的「宽行记着的那个障碍被摊开」。
+ *  四格全切才是 38/110 + tri=true,见 MATRIX_2026_11_28_R2D。 */
+export const MATRIX_2026_11_28_R2E: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 9, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2C: DesignMatrix = {
   dpCount: 11,
   rows: {
