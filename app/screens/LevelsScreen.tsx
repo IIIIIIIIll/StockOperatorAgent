@@ -16,7 +16,8 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { store } from '../lib/runner';
 import { extractLevels, levelDeltaPct, type LevelKind, type PriceLevel } from '../../src/levels.ts';
 import { stackLabelYs } from '../../src/chartLayout.ts';
-import { changePercentSeries, fmtNumber } from '../../src/pipeline.ts';
+import { changePercentSeries } from '../../src/stockNumbers.ts';
+import { fmtNumber } from '../../src/format.ts';
 import { useTheme, type Theme } from '../theme';
 
 /** 背景收盘价窗口(与 DataScreen 的 K 线窗口同量级,图不至于糊成一片)。 */

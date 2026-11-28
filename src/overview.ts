@@ -74,6 +74,11 @@ export function ytdBaseClose(bars: DailyBar[], today: string): number {
  *  显示 N/A；而本地日K 已存数千根，不需要新数据源。窗口空（超长停牌/上市不满
  *  一年且跨年无数据）→ 退回末 250 根交易 bar（约一年交易日数）。 */
 function week52Range(bars: DailyBar[], today: string): { high: number; low: number } {
+  // 空 bars 早退:下面用 `new Date(`${today}T00:00:00Z`)` 算 cutoff，today 为空串
+  // 时是 Invalid Date → toISOString() 直接抛 RangeError。本函数对空 bars 本来
+  // 就只会返回 NaN/NaN，早退只把「抛错」换成「本来就该给的 NaN」，并让调用方
+  // 不必为了这个参数去读时钟(FR9×DP8)。
+  if (!bars.length) return { high: NaN, low: NaN };
   const cutoff = new Date(`${today}T00:00:00Z`);
   cutoff.setUTCDate(cutoff.getUTCDate() - 365);
   const cutoffDate = cutoff.toISOString().slice(0, 10);

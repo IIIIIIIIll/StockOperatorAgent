@@ -9,10 +9,9 @@ import FinancialTrendChart from '../components/FinancialTrendChart';
 import { composeOverview } from '../../src/overview.ts';
 import { parseIndicatorSection, parseCapitalStructure } from '../../src/f10.ts';
 import { computeAll } from '../../src/indicators.ts';
-import { changePercentSeries, fmtNumber, turnoverPct } from '../../src/pipeline.ts';
+import { changePercentSeries, turnoverPct } from '../../src/stockNumbers.ts';
 import { financialTrendSeries, salesGrossMargin } from '../../src/chartData.ts';
-import { fmtDate } from '../../src/format.ts';
-import { marketToday } from '../../src/gates.ts';
+import { fmtDate, fmtNumber } from '../../src/format.ts';
 import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
 import { unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
@@ -124,9 +123,10 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       capital: null,
       f10: parseIndicatorSection(f10Text, '【主要财务指标】'),
       bars,
-      // bars 空(未采集):today 只喂 lastBarIsToday/ytdBaseClose,两者对空 bars 早退 →
-      // 不参与任何计算;占位取市场本地"今天"(marketToday(market),pipeline 同源),防误导性字面量
-      today: bars.length ? bars[bars.length - 1].date : marketToday(market),
+      // bars 空(未采集):today 只喂 lastBarIsToday/ytdBaseClose/week52Range,三者对空
+      // bars 早退 → 不参与任何计算，故不读时钟(FR9×DP8:UI 不再依赖 market calendar;
+      // 有 bars 时└恒为末根日期，与 pipeline 的 deps.today 同源于采集结果)。
+      today: bars.length ? bars[bars.length - 1].date : '',
     }),
     ...(market === 'cn' ? {} : ((stock?.overview ?? {}) as Record<string, number | string>)),
   };

@@ -363,3 +363,34 @@ describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间
     expect(offenders, '警句改字只改 src/degradation.ts;其余处一律 import unadjustedWarning').toEqual([]);
   });
 });
+
+// ─── 契约 10:展示层不得直接 import 组装/时钟模块 ──────────────────────────
+// 2026-11-27 公理化分析 §2.2:DataScreen/LevelsScreen 为了算一串百分数就 import
+// `src/pipeline.ts`(组装分析上下文)与 `src/gates.ts`(市场日历时钟),于是 DP4
+// 与 DP8 各多了一行 X —— 两处「同一份数据」的消费方必须手动保持一致。
+// 2026-11-28 把纯函数下沉到叶子模块 src/format.ts 与 src/stockNumbers.ts,
+// UI 只依赖叶子。本契约钉的是那个结果:
+//   ① screens/components 不再 import pipeline(否则 FR9×DP4 回归);
+//   ② screens/components 不读时钟(否则 FR9×DP8 回归;today 由数据/调用方传入)。
+// app/lib/analysisController.ts 故意不在扫描面内 —— 它是 FR4 的组装入口,
+// import buildStockInformation 是它的本职(FR4×DP2 已计入)。
+describe('契约 10:展示层不得直接 import 组装/时钟模块(FR9×DP4 / FR9×DP8)', () => {
+  // collectFiles 返回的是相对路径(如 `app/screens/DataScreen.tsx`),开头没有分隔符
+  // —— 正则必须允许「串首或分隔符」(上一次写成 `/[\\/]app[\\/]/` 就漏掉了串首,
+  // 被下面那条非空断言当场抓到)。
+  const UI = APP_TS.filter((f) => /(^|[\\/])app[\\/](screens|components)[\\/]/.test(f));
+
+  it('扫描面非空(防零文件静默全绿)', () => {
+    expect(UI.length).toBeGreaterThan(5);
+  });
+
+  it('app/screens + app/components 不得 import src/pipeline.ts', () => {
+    const offenders = UI.filter((f) => /from '[^']*src\/pipeline\.ts'/.test(fs.readFileSync(f, 'utf8')));
+    expect(offenders, '展示层请从 src/format.ts / src/stockNumbers.ts 取纯函数; import 组装模块会让 FR9×DP4 回归').toEqual([]);
+  });
+
+  it('app/screens + app/components 不得 import src/gates.ts(时钟只由调用方传入)', () => {
+    const offenders = UI.filter((f) => /from '[^']*src\/gates\.ts'/.test(fs.readFileSync(f, 'utf8')));
+    expect(offenders, 'UI 不读时钟:today 由 bars 或调用方传入(marketToday 属 FR4×DP8 面)').toEqual([]);
+  });
+});

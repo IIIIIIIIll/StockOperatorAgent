@@ -33,6 +33,30 @@ export const MATRIX_2026_11_27: DesignMatrix = {
   },
 };
 
+/** 2026-11-28:UI 侧的 DP4/DP8 两格消失(commit 见 docs 注)。
+ *
+ *  改动:fmtNumber / changePercentSeries / turnoverPct 从 src/pipeline.ts(DP4)
+ *  下沉到叶子模块 src/format.ts 与 src/stockNumbers.ts;DataScreen 不再读
+ *  src/gates.ts 的 marketToday(FR9×DP8)。因此 FR9 行去掉 4 与 8。
+ *
+ *  诚实标注(为什么这不是"升级"):两个叶子模块本身现在是「FR4 与 FR9 都 import
+ *  的共享面」——若把它当成一个新 DP,矩阵维度就变 9×10,与历史行不可比。
+ *  本行只记录"证据可查的格子",不做重新分维;重分维留给下一次完整重跑。 */
+export const MATRIX_2026_11_28: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 5, 7, 8],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6, 7],
+    FR8: [5, 7, 8],
+    FR9: [3, 5, 7, 9],
+  },
+};
+
 /** 2026-11-26 版的矩阵,留着做对照(证明"漏了 6 个格子"不改变 coupled 结论)。 */
 export const MATRIX_2026_11_26: DesignMatrix = {
   dpCount: 9,
@@ -127,6 +151,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   for (const [label, matrix] of [
+    ['2026-11-28', MATRIX_2026_11_28],
     ['2026-11-27', MATRIX_2026_11_27],
     ['2026-11-26', MATRIX_2026_11_26],
   ] as const) {

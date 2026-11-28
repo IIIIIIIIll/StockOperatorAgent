@@ -14,13 +14,14 @@ import { unadjustedWarning } from './degradation.ts';
 import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
 import { parseYahooProfile, yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
+import { fmtNumber } from './format.ts';
+import { changePercentSeries, turnoverPct } from './stockNumbers.ts';
 
-// ─── 数值格式化（对齐 Python utils/formatting.fmt_number） ───────────────
-
-export function fmtNumber(value: number | null | undefined, digits: number): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return 'N/A';
-  return value.toFixed(digits);
-}
+// 三个纯函数已下沉到叶子模块(2026-11-27 公理化分析 FR9×DP4):展示层不该为一个
+// toFixed / 一串百分数就把「组装分析上下文」整条依赖拖进 UI。定义搬到
+// src/format.ts(fmtNumber)与 src/stockNumbers.ts(两个序列函数)后,本模块只
+// 保留 re-export,既有调用点与测试逐字节不变。
+export { fmtNumber, changePercentSeries, turnoverPct };
 
 // ─── 块 1：个股信息（StockOutputFormatter.format_stock_output 移植） ───────
 
@@ -33,21 +34,6 @@ export interface ReportFields {
   net_worth_return_rate?: number | null;
   cash_flow_per_share?: number | null;
   sales_gross_margin?: number | null;
-}
-
-/** 单根日K 的涨跌幅%（相邻 close 自算;首根 NaN —— TDX 无历史前值）。 */
-export function changePercentSeries(bars: DailyBar[]): number[] {
-  return bars.map((b, i) => (i === 0 ? NaN : ((b.close - bars[i - 1].close) / bars[i - 1].close) * 100));
-}
-
-/** 换手率%:cn 成交量(手)×100 股 ×100% / 流通股本(股) = 量×10⁴/股本;
- *  hk/us 成交量(股)/流通股本(股)×100(原币股数直除);缺股本或缺量 → NaN
- *  (volume null = 数据源未知，不伪造 0%，CR-25)。 */
-export function turnoverPct(b: DailyBar, capital: { liutongguben: number } | null, market: Market = 'cn'): number {
-  if (!capital || !capital.liutongguben) return NaN;
-  if (b.volume === null) return NaN;
-  if (market === 'cn') return (b.volume * 10_000) / capital.liutongguben;
-  return (b.volume / capital.liutongguben) * 100;
 }
 
 export function formatStockOutput(

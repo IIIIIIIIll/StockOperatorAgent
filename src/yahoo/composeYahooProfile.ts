@@ -12,13 +12,8 @@
 // 取舍:缺失一律 '' 或 NaN(消费方按 N/A 渲染),不抛错——公司画像缺失不该
 // 阻断分析(error-handling spec: degrade don't raise)。
 import { marketInfo, type Market } from '../market.ts';
+import { fmtNumber } from '../format.ts';
 import { quoteSummaryResult, rawNum, rec, str } from './quoteSummary.ts';
-
-/** 数值 → 'N/A' / 定小数文本（与 pipeline.fmtNumber 同语义；不直接 import —
- *  pipeline 反过来 import 本模块的文本段，循环 import 会拉出 TDZ 风险）。 */
-function fmt(value: number, digits: number): string {
-  return Number.isFinite(value) ? value.toFixed(digits) : 'N/A';
-}
 
 export interface YahooProfile {
   industry: string;
@@ -138,29 +133,29 @@ export function yahooProfileText(p: YahooProfile, market: Market): string {
   if (sector !== '') lines.push(`行业: ${sector}`);
   const meta = [p.country, p.website].filter((s) => s !== '');
   if (meta.length) lines.push(`国家/官网: ${meta.join('  ')}`);
-  if (Number.isFinite(p.employees)) lines.push(`员工人数: ${fmt(p.employees, 0)}`);
+  if (Number.isFinite(p.employees)) lines.push(`员工人数: ${fmtNumber(p.employees, 0)}`);
   if (p.nextEarningsDate !== '') {
     lines.push(`下次财报: ${p.nextEarningsDate}${p.nextEarningsEstimated ? '（券商预估）' : '（公司公告）'}`);
   }
   if (Number.isFinite(p.epsEstimateCurrentQ) || Number.isFinite(p.epsEstimateNextY)) {
     lines.push(
-      `EPS 一致预期: 本季 ${fmt(p.epsEstimateCurrentQ, 2)} / 明年 ${fmt(p.epsEstimateNextY, 2)}`,
+      `EPS 一致预期: 本季 ${fmtNumber(p.epsEstimateCurrentQ, 2)} / 明年 ${fmtNumber(p.epsEstimateNextY, 2)}`,
     );
   }
   if (Number.isFinite(p.targetMeanPrice)) {
     lines.push(
-      `分析师目标价: ${fmt(p.targetMeanPrice, 2)} ${currency}`
-        + `（区间 ${fmt(p.targetLowPrice, 2)}~${fmt(p.targetHighPrice, 2)}，`
-        + `${fmt(p.analystCount, 0)} 位分析师）`,
+      `分析师目标价: ${fmtNumber(p.targetMeanPrice, 2)} ${currency}`
+        + `（区间 ${fmtNumber(p.targetLowPrice, 2)}~${fmtNumber(p.targetHighPrice, 2)}，`
+        + `${fmtNumber(p.analystCount, 0)} 位分析师）`,
     );
   }
   const rating = ratingLabel(p.recommendationKey);
   if (rating !== '' || Number.isFinite(p.recommendationMean)) {
-    lines.push(`评级: ${rating || 'N/A'}（${fmt(p.recommendationMean, 2)}，1=强烈买入 5=卖出）`);
+    lines.push(`评级: ${rating || 'N/A'}（${fmtNumber(p.recommendationMean, 2)}，1=强烈买入 5=卖出）`);
   }
   if (Number.isFinite(p.insiderPct) || Number.isFinite(p.institutionPct)) {
     lines.push(
-      `内部人持股: ${fmt(p.insiderPct * 100, 2)}%  机构持股: ${fmt(p.institutionPct * 100, 2)}%`,
+      `内部人持股: ${fmtNumber(p.insiderPct * 100, 2)}%  机构持股: ${fmtNumber(p.institutionPct * 100, 2)}%`,
     );
   }
   if (p.businessSummary !== '') lines.push(`业务简介: ${p.businessSummary}`);

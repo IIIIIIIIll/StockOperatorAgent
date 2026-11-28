@@ -173,3 +173,32 @@ describe('composeOverview(CR-25:当日 bar 量未知)', () => {
     expect(row.latest_price).toBe(38.8);
   });
 });
+
+describe('composeOverview(空 bars + 空 today:UI 不读时钟的前置条件)', () => {
+  // 2026-11-27 公理化分析 FR9×DP8:DataScreen 不再读 marketToday,空 bars 时 today
+  // 传空串。week52Range 旧实现用 `new Date(`${today}T00:00:00Z`)` 算 cutoff，空串
+  // 是 Invalid Date → toISOString() 抛 RangeError。这里钉住两条:①不抛；
+  // ②产出就是“无数据”形态的 NaN(而不是任何看似真实的值)。
+  it('空 bars + today="" → 不抛错，52 周/涨跌幅/YTD 全 NaN', () => {
+    const row = composeOverview({
+      ticker: '600036', name: '招商银行',
+      snapshot: SNAPSHOT, capital: { zongguben: 1e10, liutongguben: 2e10 },
+      f10, bars: [], today: '',
+    });
+    expect(row.ticker).toBe('600036');
+    expect(Number.isNaN(row.week_52_high)).toBe(true);
+    expect(Number.isNaN(row.week_52_low)).toBe(true);
+    expect(Number.isNaN(row.change_percent as number)).toBe(true);
+    expect(Number.isNaN(row.change_percent_ytd as number)).toBe(true);
+  });
+
+  it('有 bars 时 today 取末根日期(与空串无关),52 周窗口不受时钟影响', () => {
+    const lastDate = fixture.raw[fixture.raw.length - 1].date;
+    const withToday = composeOverview({
+      ticker: '600036', name: '招商银行', snapshot: SNAPSHOT, capital: null, f10, bars: fixture.raw, today: lastDate,
+    });
+    // 同样的输入，today 换成别的过去日期 → 52 周窗口移动，但末根日期口径是 UI 用的那个
+    expect(Number.isFinite(withToday.week_52_high)).toBe(true);
+    expect(withToday.latest_price).toBe(fixture.raw[fixture.raw.length - 1].close);
+  });
+});
