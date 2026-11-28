@@ -1,4 +1,20 @@
-// 公理化设计矩阵的可三角化判定(可复跑)。
+// 特征×模块的**可追溯矩阵**统计(可复跑)。
+//
+// ⚠️ 2026-11-28 晚更正:本文件原先把自己算的东西叫「可三角化判定」,那是错的。
+//
+//   · 真正的设计矩阵是**方阵**:n 个功能需求对 n 个设计参数,每个 DP 实现恰好一个
+//     FR,于是才有对角线可言,「三角化」才是个有定义的命题。本仓这张表是
+//     **10 行 FR × 11 列 DP 的长方阵** —— 它是 traceability matrix,没有对角线,
+//     三角化对它**没有定义**。
+//   · 这里真正算的是**分段装配可行性**(staging / release-time slot packing):
+//     给 DP 一个顺序,每个 FR 落在它**最后一个**依赖的位置,看所有 FR 能否各自
+//     占到一个 ≤ dpCount 的位置。
+//   · 这个量不是耦合度量。反证:R2G 之所以判 false,唯一原因是 FR8 与 FR9 同时依赖
+//     DP9 而 DP9 排在末位 → 需要 12 个位置只有 11 个;删掉 FR8×DP9 就「pass」了。
+//     两个特性共用展示层是正常架构,不是设计缺陷。
+//
+// 所以:`可行/不可行` 只描述「能否排出一个一次只装配一个 FR 的 11 段工序」,
+// 不要拿它当「设计能否解耦」的结论。函数名已相应改名(triangular → staging)。
 //
 // 用途:docs/axiomatic-design-2026-11-27.md 的核心结构结论 —— "这个设计是 coupled,
 // 不存在任何 DP 调整顺序能让矩阵变成三角" —— 不再是散文论证,而是这个脚本的输出。
@@ -407,8 +423,8 @@ function* permutations(n: number): Generator<number[]> {
   yield* walk();
 }
 
-/** 某个列序下,行能否全部塞进 1..dpCount 的位置。 */
-function fitsUnderOrder(matrix: DesignMatrix, order: readonly number[]): boolean {
+/** 某个列序下,行能否全部塞进 1..dpCount 的位置(分段装配可行性,不是三角化)。 */
+function fitsStagingOrder(matrix: DesignMatrix, order: readonly number[]): boolean {
   const pos = new Map<number, number>();
   order.forEach((dp, i) => pos.set(dp, i + 1));
   const releaseTimes = Object.values(matrix.rows)
@@ -423,10 +439,14 @@ function fitsUnderOrder(matrix: DesignMatrix, order: readonly number[]): boolean
   return true;
 }
 
-/** 返回一个可行的 DP 顺序;不可三角化 → null。 */
-export function findTriangularOrder(matrix: DesignMatrix): number[] | null {
+/** 返回一个可行的 DP 顺序(存在「每段只装配一个 FR」的工序);排不出 → null。
+ *
+ *  **这不是三角化判定** —— 见文件头的更正说明。长方阵没有对角线,三角化没定义;
+ *  本函数算的是 release-time slot packing。共用一个依赖就会让它在边界上翻面,
+ *  所以它既不能证明「解耦了」,也不能证明「没解耦」。 */
+export function findStagingOrder(matrix: DesignMatrix): number[] | null {
   for (const order of permutations(matrix.dpCount)) {
-    if (fitsUnderOrder(matrix, order)) return order;
+    if (fitsStagingOrder(matrix, order)) return order;
   }
   return null;
 }
@@ -438,9 +458,10 @@ export function density(matrix: DesignMatrix): { cells: number; total: number; p
   return { cells, total, pct: (cells / total) * 100 };
 }
 
-/** 最小不可三角化核心:最小的 FR 子集,单独拿出来也无法三角化。
- *  作用是给出一个可核对的"阻塞证书",而不是只说"搜索失败"。 */
-export function minimalObstruction(matrix: DesignMatrix): string[] | null {
+/** 最小**排不出工序**的 FR 子集:拿出来单独排也排不出。
+ *  作用是给出一个可核对的「阻塞证书」,而不是只说「搜索失败」。
+ *  用途已按文件头更正降级:它说明的是工序排不下,不是耦合环。 */
+export function minimalStagingObstruction(matrix: DesignMatrix): string[] | null {
   const names = Object.keys(matrix.rows);
   const subsets = (k: number, start = 0, acc: string[] = []): string[][] => {
     if (acc.length === k) return [[...acc]];
@@ -456,7 +477,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
     for (const subset of subsets(k)) {
       const sub: Record<string, readonly number[]> = {};
       for (const n of subset) sub[n] = matrix.rows[n];
-      if (findTriangularOrder({ rows: sub, dpCount: matrix.dpCount }) === null) return subset;
+      if (findStagingOrder({ rows: sub, dpCount: matrix.dpCount }) === null) return subset;
     }
   }
   return null;
@@ -482,10 +503,10 @@ if (process.argv[1]?.endsWith('ad-matrix.mts')) {
     ['2026-11-26', MATRIX_2026_11_26],
   ] as const) {
     const d = density(matrix);
-    const order = findTriangularOrder(matrix);
+    const order = findStagingOrder(matrix);
     console.error(
-      `${label}: ${d.cells}/${d.total} = ${d.pct.toFixed(1)}%  可三角化=${order !== null}${order ? ` 列序=${order.join(',')}` : ''}`,
+      `${label}: ${d.cells}/${d.total} = ${d.pct.toFixed(1)}%  可分段装配=${order !== null}${order ? ` 列序=${order.join(',')}` : ''}`,
     );
-    if (!order) console.error(`  最小阻塞核心: ${minimalObstruction(matrix)?.join(' + ')}`);
+    if (!order) console.error(`  最小排不下工序的核心: ${minimalStagingObstruction(matrix)?.join(' + ')}`);
   }
 }
