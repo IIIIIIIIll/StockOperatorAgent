@@ -267,6 +267,39 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(十五):又删两格 —— `FR11×DP10` 与 `FR8×DP11`。34/99 = 34.3%。
+ *
+ *  `FR11×DP10`:唯一边是 `app/lib/runner.ts:7` import `createPipelineRunner`。
+ *  但 runner 是**装配根**(它同时接 events / settings / collection),不是配置 ——
+ *  它出现在 DP11 里只是因为旧表没给它家(`DP11 新增。旧表没有家,runner.ts 被塞进 DP2`)。
+ *  真正的配置面(`settings.ts` / `settingsStore.ts` / `capabilities.ts` /
+ *  `switches.ts` / `env.ts`)对 DP10 **零 import**。
+ *
+ *  `FR8×DP11`:持久化/历史五个模块(`lastRun` / `runHistory` / `storeOps` /
+ *  `runArchive` / `historyController`)对 switches/settings/capabilities **零 import**。
+ *
+ *  对照:`FR9×DP11` **保留** —— `app/hooks/useAnalysis.ts:15` import
+ *  `setCapabilitySwitches`,并在 `:130` 真的调(`applyCapabilitySwitches`)。
+ *  展示层在启动一次运行前确实要写能力开关,这是真依赖。
+ *
+ *  至此共删 9 处记账错,其中 6 处是「零 import」型。**环仍然不变**
+ *  `{FR11,FR2,FR3,FR4,FR5,FR6,FR8}` —— 四条主边(FR5→FR4、FR5→FR11、
+ *  FR6→FR3、FR11→FR8)都没被动过,它们才是这个环真正的骨头。 */
+export const MATRIX_2026_11_28_R2Q: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 5, 6, 10],
+    FR8: [1, 5, 7, 10],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2O: DesignMatrix = {
   dpCount: 11,
   rows: {

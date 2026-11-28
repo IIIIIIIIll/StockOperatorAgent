@@ -906,3 +906,33 @@ R2N  38/99 = 38.4%   {FR11,FR2,FR3,FR4,FR5,FR6,FR8}       核外 FR1, FR9
 `FR11×DP10` 同样**无 import 级证据**(settings 不 import events / analysisController),
 但本轮没有对它做裁定,所以**如实留着、不当作真格**。下一步若要动手,它比任何重构都便宜:
 一条 grep 就能定。
+
+### 12.14 再删两格(`FR11×DP10`、`FR8×DP11`)—— 34/99 = 34.3%
+
+| 格 | 判决 | 依据 |
+|---|---|---|
+| `FR11×DP10` | **多记** | 唯一边是 `app/lib/runner.ts:7` import `createPipelineRunner`。但 runner 是**装配根**(同时接 events / settings / collection),不是配置面 —— 它进 DP11 只因旧表没给它家(文档原话:「DP11 新增。旧表没有家,`runner.ts` 被塞进 DP2」)。真正的配置面 `settings` / `settingsStore` / `capabilities` / `switches` / `env` 对 DP10 **零 import** |
+| `FR8×DP11` | **多记** | 持久化/历史五模块(`lastRun` / `runHistory` / `storeOps` / `runArchive` / `historyController`)对 switches/settings/capabilities **零 import** |
+| `FR9×DP11` | **保留(真)** | `app/hooks/useAnalysis.ts:15` import `setCapabilitySwitches`,并在 `:130` 真的调 —— 展示层启动一次运行前确实要写能力开关 |
+
+**累计 9 处记账错**,其中 6 处是「零 import」型。
+
+#### 环一直没变,这才是重点
+
+```
+R2M 34/99   R2N 38/99   R2O 36/99   R2P 35/99   R2Q 34/99
+ring 始终 = {FR11, FR2, FR3, FR4, FR5, FR6, FR8}
+```
+
+删掉九格记账错,环一次都没变 —— 因为环的骨头是**四条边**:
+`FR5→FR4`(提示词模板定角色行为)、`FR5→FR11`(开关定角色集)、`FR6→FR3`(证据格式定结论依据)、
+`FR11→FR8`(设置经桥落盘)。这四条全是三名裁定者 **3:0 判 REAL** 的,不是手记遗留。
+
+**这就是可以拿去重构的部分**:环的稳定性经过了九次删格检验。
+
+#### 还剩下的不一致(不再用 grep 判)
+
+生成器与记录仍有差异的行(FR3 多 1/7,FR4 多 1/6/7/9/10)是「生成器找到了记录里没有的边」。
+它们不是记账错,而是**间接决策路径**的可能:例如 FR4 的种子 import 了 DP9 的 `format`,
+但「上下文组装是否依赖展示格式决策」需要按裁定者准则判断,而不是看 import 在不在。
+本轮不动,如实留着 —— **能靠 grep 结案的部分已经结完了。**
