@@ -9,19 +9,17 @@ import type { RunnableLike } from '@langchain/core/runnables';
 import { system_prompt, marketPromptRules, marketAccountingNote, ACCOUNTING_CONVENTION_NOTE, fundamental_analysis_expert_message, trend_analysis_expert_message, technical_indicator_analyst_message, information_analyst_message, bullish_trader_message, bearish_trader_message, bullish_revise_message, bearish_revise_message, investment_manager_message } from './prompt.ts';
 import { getLastBusinessDay, marketToday } from './gates.ts';
 // P3(评审 2026-11-09):这三个格式化函数与 src/billionsTools.ts 曾各存一份且已双向
-// 分叉(数组守卫/date 判空两版不一致)。现统一由 src/billionsFormat.ts 提供。
-import { collectContentItems, formatSearchItem, formatTweetItem } from './billionsFormat.ts';
+// 分叉(数组守卫/date 判空两版不一致)。现统一由 src/billionsFormat.ts 提供 ——
+// 2026-11-28 起它们只被 src/prefetch.ts 使用(本文件不再拼素材分节)。
 import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
 import { invokeWithTools, NO_CONCLUSION_TEXT, promptReportText, type ToolLike } from './toolLoop.ts';
 import { pushReport, safeProgress, safePushDelta, safePushStatus, type ProgressUpdater } from './progress.ts';
-import { defaultSearcher, summarizeResults, webSearchEnabled, type SearchResult } from './webSearch.ts';
-import { billionsEnabled } from './switches.ts';
+import { defaultSearcher, type SearchResult } from './webSearch.ts';
 import { BillionsClient } from './billionsClient.ts';
 import { error, warn } from './log.ts';
-import { throwIfAborted } from './timeout.ts';
 import { nodeNameFor, promptRoleSpecs, reviseNodeNameFor } from './roleSpecs.ts';
-import { searchFailureText, sourceEmptyText, sourceFailureText } from './degradation.ts';
+import { materialsContext, prefetchMaterials } from './prefetch.ts';
 
 export interface LlmLike {
   invoke(payload: unknown, config?: unknown): Promise<{ content: string }>;
@@ -313,32 +311,8 @@ export class TechnicalIndicatorAnalyst extends AgentNode {
 // ─── 亿信预抓（08-13-ts-capability-completion R2——对齐 Python
 //     information_analyst.py _prefetch + core/llms/tools/billions_*.py 条目格式）──
 
-const _SEARCH_MODE = 'fast';
-const _COUNT = 10;
-const _TIME_RANGE = 'past 3 months';
-
-/** 固定检索词（确定性预抓：每源固定 1 次，成本可预期）。 */
-const _QUERY_TEMPLATES: Record<string, string> = {
-  announcement: '{} 公告',
-  report: '{} 券商研报',
-  web: '{} 最新新闻',
-  twitter: '{} 最新市场讨论',
-};
-
-/** 确定性预抓的 search 源（顺序即报告分节顺序）。 */
-const _SEARCH_SOURCES = ['announcement', 'report', 'web'];
-
-/** 源中文标签（分节头）。 */
-const _SOURCE_LABELS: Record<string, string> = { announcement: '公告', report: '研报', web: '新闻' };
-
-/** 异常 → 人类可读文本（对齐 Python str(exc)）。 */
-function excMsg(exc: unknown): string {
-  return exc instanceof Error ? exc.message : String(exc);
-}
-
-/** result[].content[] 条目收集（非 dict 脏条目跳过——对齐 Python
- *  core/llms/tools/_items.collect_content_items；响应契约 research：
- *  result 允许缺失，status 失败已被 client 归一化）。 */
+/** 信息面分析师。素材预抓的**实现**已搬到 `src/prefetch.ts`(2026-11-28,
+ *  FR4×DP5);本类只负责把素材拼进提示词。 */
 export class BillionsInformationAnalyst extends AgentNode {
   constructor(
     llm: LlmLike,
@@ -351,132 +325,12 @@ export class BillionsInformationAnalyst extends AgentNode {
     super(llm, config, progressUpdater, [], information_analyst_message, market);
   }
 
-  private _client: BillionsClient | undefined;
-
-  /** 惰性加载：注入优先；缺省首次预抓时构造（构造零副作用、不触网）。 */
-  private _getClient(): BillionsClient {
-    if (this._client === undefined) {
-      this._client = this._billionsClient ?? new BillionsClient();
-    }
-    return this._client;
-  }
-
-  /** 单次 search 预抓 → 带来源标签的分节；失败/无有效条目 → 注明（不 raise）。 */
-  private async _searchSection(client: BillionsClient, ticker: string, source: string): Promise<string> {
-    try {
-      const data = await client.search(
-        _QUERY_TEMPLATES[source].replace('{}', ticker),
-        { source, searchMode: _SEARCH_MODE, count: _COUNT, timeRange: _TIME_RANGE },
-      );
-      const lines: string[] = [];
-      for (const item of collectContentItems(data)) {
-        const line = formatSearchItem(item);
-        if (line !== null) lines.push(line);
-      }
-      if (!lines.length) {
-        warn(`亿信 ${source} 检索成功但无有效结果: ${ticker}`);
-        return sourceEmptyText(_SOURCE_LABELS[source]);
-      }
-      return `【${_SOURCE_LABELS[source]}检索结果】\n${lines.join('\n')}`;
-    } catch (exc) {
-      warn(`亿信 ${source} 检索失败（${ticker}）: ${excMsg(exc)}`);
-      return sourceFailureText(_SOURCE_LABELS[source], excMsg(exc));
-    }
-  }
-
-  /** 单次 twitter 预抓 → 带来源标签的分节；失败/无有效条目 → 注明（不 raise）。 */
-  private async _twitterSection(client: BillionsClient, ticker: string): Promise<string> {
-    try {
-      const data = await client.twitterSearch(
-        _QUERY_TEMPLATES['twitter'].replace('{}', ticker),
-        { searchMode: _SEARCH_MODE, count: _COUNT },
-      );
-      const lines: string[] = [];
-      for (const item of collectContentItems(data)) {
-        const line = formatTweetItem(item);
-        if (line !== null) lines.push(line);
-      }
-      if (!lines.length) {
-        warn(`亿信 twitter 检索成功但无有效结果: ${ticker}`);
-        return sourceEmptyText('推特');
-      }
-      return `【推特检索结果】\n${lines.join('\n')}`;
-    } catch (exc) {
-      warn(`亿信 twitter 检索失败（${ticker}）: ${excMsg(exc)}`);
-      return sourceFailureText('推特', excMsg(exc));
-    }
-  }
-
-  /** 联网搜索回退（08-10-web-search-fallback，R2）：固定 1 次 DDG 查询
-   *  （_QUERY_TEMPLATES["web"]）→ 中文摘要节。失败/空 → 占位文本
-   *  （不 raise，降级语义收敛在 summarizeResults/defaultSearcher 单点）。 */
-  private async _webSearchSection(ticker: string): Promise<string> {
-    try {
-      return summarizeResults(await this._searcher(_QUERY_TEMPLATES['web'].replace('{}', ticker)));
-    } catch (exc) {
-      warn(`联网搜索失败（${ticker}）: ${excMsg(exc)}`);
-      return searchFailureText(excMsg(exc));
-    }
-  }
-
-  /** 确定性预抓（固定次数，成本可预期）：按开关过滤源，失败源跳过。
-   *
-   * 真实素材判定：「检索结果】」分节标记（亿信「…检索结果」/ 联网
-   * 「【联网搜索结果】」；「检索失败」「无返回结果」注明不算）。
-   * - 亿信路径无真实素材且联网搜索开（R2）→ 追加 web 回退节（固定 1 次）；
-   *   回退也失败/空（双失败）→ 返回空列表（调用方落固定回退文本）。
-   * - 全部源关闭（SEARCH/TWITTER 均关）且 web 关 → 返回空列表且不构造
-   *   client（图中不存在的组合由 committee 接线保证；此处为健壮性兜底）。
-   * - 无 API key（对齐 Python 主闸）→ 亿信路径静默关闭、不发起请求。
-   * - web 关时亿信失败/空注明照旧保留（现状语义，逐字节不变）。
-   */
-  private async _prefetch(ticker: string): Promise<string[]> {
-    // 2026-11:billionsEnabled 已搬到 src/switches.ts —— 本文件对 committee.ts
-    // 不再有反向 import,agents↔committee 循环被彻底断开(该循环 2026-08-15
-    // 曾让 Expo dev bundle 因动态 import 解析失败而挂)。
-    // P2(评审 2026-11-21):预抓最多 4 个并发外网请求(亿信三源 + twitter,
-    // fast 模式各 25s)且全程不看取消信号 —— 用户取消后它们照样跑完、烧额度,
-    // 而图要等到第一次 LLM 调用才察觉取消。入口与每段之间各夹一次检查。
-    const signal = (this.config as { signal?: AbortSignal } | undefined)?.signal;
-    throwIfAborted(signal);
-    // SEARCH/TWITTER 与 FINDB 不是同一个能力（§9.4 子改动 1 结论，2026-11-26）:
-    // 这里两个开关控的是**图内检索**（条目列表 → 【…检索结果】分节，由本角色
-    // 逐条引用）；FINDB 控的是**图前金融问答**（一段自然语言结论 →
-    // app/lib/runner.ts.makeBillionsIntel → pipeline 块 5）。两者只共享亿信
-    // 主闸与 BILLIONS_CAP_FIELD 映射（src/switches.ts 单源）。合并开关会让
-    // 「关掉金融问数」连带关掉信息面素材检索 —— 别为了整齐而并。
-    const searchOn = billionsEnabled('SEARCH');
-    const twitterOn = billionsEnabled('TWITTER');
-    const webOn = webSearchEnabled();
-    const sections: string[] = [];
-    if (searchOn || twitterOn) {
-      const client = this._getClient();
-      const keyOn = client.hasApiKey; // 主闸：无 key 亿信路径静默关闭
-      // P2(评审 2026-11-09):三源 + twitter 并发拉取。原实现逐个 await(每个
-      // fast 模式 25s 超时)→ 最坏约 100s 没有任何进度事件,而看门狗是 300s,
-      // 用户只看到「开始信息面素材检索。。。之后长时间不动」。
-      // Promise.all 保序 → 报告段落顺序与串行版逐字节一致。
-      const tasks: Array<Promise<string>> = [];
-      if (searchOn && keyOn) {
-        for (const source of _SEARCH_SOURCES) tasks.push(this._searchSection(client, ticker, source));
-      }
-      if (twitterOn && keyOn) tasks.push(this._twitterSection(client, ticker));
-      for (const section of await Promise.all(tasks)) sections.push(section);
-      throwIfAborted(signal); // 并发段结束就看一眼：取消后不再发联网回退请求
-    }
-    let foundContent = sections.some((s) => s.includes('检索结果】'));
-    if (!foundContent && webOn) {
-      throwIfAborted(signal);
-      const webSection = await this._webSearchSection(ticker);
-      sections.push(webSection);
-      foundContent = webSection.startsWith('【联网搜索结果】');
-    }
-    if (!foundContent && webOn) {
-      // 双失败（亿信无素材 + 联网回退也失败/空）→ 返回空列表，调用方落
-      // 固定回退文本「所有来源均不可用或未启用」（R2，逐字不变）
-      return [];
-    }
-    return sections;
+  private _prefetch(ticker: string): Promise<string[]> {
+    return prefetchMaterials(ticker, {
+      searcher: this._searcher,
+      client: this._billionsClient,
+      signal: (this.config as { signal?: AbortSignal } | undefined)?.signal,
+    });
   }
 
   async information_analyst(state: StateLike) {
@@ -486,10 +340,7 @@ export class BillionsInformationAnalyst extends AgentNode {
     // → 追加联网回退节（08-10-web-search-fallback，R4）；双失败 → 固定回退
     // 文本（逐字不变，不 raise——error-handling spec 降级风格）。
     safeProgress(this.progressUpdater, '开始信息面素材检索。。。');
-    const sections = await this._prefetch(ticker);
-    const context = sections.length
-      ? sections.join('\n\n')
-      : '（本次运行未检索到任何信息面素材：所有来源均不可用或未启用）';
+    const context = materialsContext(await this._prefetch(ticker));
     // P1（评审 2026-11-21）提示注入面：素材来自公网（新闻/研报/推特/DDG 摘要），
     // 属不可信输入。旧实现把它逐字拼进提示词，而查询模板是固定的
     // （_QUERY_TEMPLATES['web'] = "<ticker> 最新新闻"）—— 谁排到那条摘要，摘要正文
