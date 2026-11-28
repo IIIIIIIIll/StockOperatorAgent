@@ -29,7 +29,7 @@ import { marketSessionClosed, marketToday } from './gates.ts';
 import { parseCapitalStructure, parseFinanceIndicatorsAllTables } from './f10.ts';
 import { composeReports } from './reports.ts';
 import {
-  capitalKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
+  capitalKey, demoDataKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
 } from './metaKeys.ts';
 
 /** 两链共有的输入(顺序/去重/幂等全部由 store 实现负责)。 */
@@ -141,7 +141,11 @@ function isIntradayBar(market: Market, bars: DailyBar[], now: Date): boolean {
 
 /** 全量替换,空输入早退 —— 同日跳过(bars 空)时不得清空既有日K。 */
 function replaceBars(store: StoreLike, ticker: string, bars: DailyBar[]): void {
-  if (bars.length) store.replaceDatas(ticker, bars);
+  if (!bars.length) return;
+  store.replaceDatas(ticker, bars);
+  // 真实日K 已入库 ⇒ 这票不再是演示数据(§8 登记项 6)。
+  // 空 bars(跳日采集)不清标记 —— 本轮没有新数据。
+  store.setMeta(demoDataKey(ticker), '');
 }
 
 /**

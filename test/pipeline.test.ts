@@ -425,4 +425,17 @@ describe('market 分支（S4:turnoverPct/formatStockOutput/trendIndicatorsText/b
     // CN 链不写该键 → 无警告(逐字节不变)
     expect(buildStockInformation('600036', { store, today: '2026-08-09' })).not.toContain('概览降级');
   });
+
+  it('块 1 演示数据警:demo-data: 存在 → 首行声明「非真实行情」(§8 登记项 6)', () => {
+    const store = makeStore();
+    store.setMeta('demo-data:600036', '1');
+    const text = buildStockInformation('600036', { store, name: '招商银行', today: '2026-08-09' });
+    expect(text.startsWith('⚠ 演示数据：')).toBe(true);
+    expect(text).toContain('非真实行情');
+    // 数据照常输出(标记不抑止)
+    expect(text).toContain('Stock: 招商银行 (600036)');
+    // 真实采集清标记 → 不再输出
+    store.setMeta('demo-data:600036', '');
+    expect(buildStockInformation('600036', { store, name: '招商银行', today: '2026-08-09' })).not.toContain('演示数据');
+  });
 });

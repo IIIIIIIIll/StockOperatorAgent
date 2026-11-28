@@ -9,8 +9,8 @@ import FinancialTrendChart from '../components/FinancialTrendChart';
 import { parseCapitalStructure } from '../../src/f10.ts';
 import { computeStockNumbers } from '../../src/stockNumbers.ts';
 import { fmtDate, fmtNumber } from '../../src/format.ts';
-import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
-import { staleOverviewText, unadjustedWarning } from '../../src/degradation.ts';
+import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, demoDataKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
+import { demoDataWarning, staleOverviewText, unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
 import { parseYahooCapital } from '../../src/yahoo/composeYahooOverview.ts';
 import { ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
@@ -70,6 +70,8 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     () => store.getMeta(overviewStaleKey(ticker)) ?? '',
     [ticker, dataVersion],
   );
+  // 演示数据标记(§8 登记项 6):这票还没采集过,屏幕上是内置 demo 集。
+  const demoData = React.useMemo(() => store.getMeta(demoDataKey(ticker)) ?? '', [ticker, dataVersion]);
 
   // ─── 单一数字出口(公理化分析 §9.5)─────────────────────────────────
   // 本页不再自己调 composeOverview / computeAll / parseIndicatorSection —— 数字统一
@@ -177,6 +179,13 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     <ScrollView style={styles.container}>
       {/* 采集数据 header:市场徽标(marketInfo.label)+ ticker(S5) */}
       <Text style={styles.title}>采集数据 · {marketInfo(market).label} {overview.name} ({overview.ticker})</Text>
+
+      {/* 演示数据横幅(§8 登记项 6):排在最前 —— 它比任何精度问题都靠前。 */}
+      {demoData ? (
+        <View style={styles.degradedBanner}>
+          <Text style={styles.degradedText}>{demoDataWarning()}</Text>
+        </View>
+      ) : null}
 
       {/* 前复权降级横幅(§9.1b):与提示词块 1 同一句(pipeline unadjustedWarning)。
           位置在标题下、所有数字之上——先声明口径,再展示被该口径影响的数字。 */}

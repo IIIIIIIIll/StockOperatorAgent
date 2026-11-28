@@ -18,7 +18,7 @@ import { fetchGoogleNews, makeProxyNewsFetch, newsIntelText, newsQueryFor } from
 import { BillionsClient, makeProxyBillionsFetch } from '../../src/billionsClient.ts';
 import { billionsEnabled } from '../../src/switches.ts';
 import { makeBillionsTools } from '../../src/billionsTools.ts';
-import { DEMO_F10_KEY, f10Key } from '../../src/metaKeys.ts';
+import { DEMO_F10_KEY, demoDataKey, f10Key } from '../../src/metaKeys.ts';
 import { ddgRegionForMarket, makeWebSearchTool, webSearchEnabled } from '../../src/webSearch.ts';
 import type { ToolLike } from '../../src/toolLoop.ts';
 import { AIMessage } from '@langchain/core/messages';
@@ -69,15 +69,23 @@ export function storeReady(): Promise<void> {
 /** 演示数据载入;返回是否真正写入(空库才载入,已有持久化数据 → false)。 */
 export function loadDemoData(): boolean {
   if (store.getStock(demo.ticker) !== null || store.getDatas(demo.ticker).length > 0) return false;
+  // 顺序有意:addDatas 会把戳重写成末根日期(dailyBars 合并契约),所以先写数据、
+  // 再落一个 lastDataUpdate=null 的股票行 —— 见下方注释(§8 登记项 6)。
+  store.addDatas(demo.ticker, demo.bars as never);
   store.putStock({
     ticker: demo.ticker,
     name: demo.name,
     overview: null,
     overviewLastUpdate: null,
-    lastDataUpdate: demo.bars[demo.bars.length - 1].date,
+    // 故意**不**写 lastDataUpdate(§8 登记项 6):它是 dailyFresh 的唯一依据,
+    // demo 末根日期一旦与真实交易日相同,freshness 门就会判「今日已采」并跳过
+    // 真实采集 —— 用户看到的是演示价却以为是行情。
+    // 双保险:resolveSkipGates 还会直接看 demo-data: 标记。
+    lastDataUpdate: null,
   });
-  store.addDatas(demo.ticker, demo.bars as never);
   store.setMeta(DEMO_F10_KEY, demo.f10_text);
+  // 标记「这些行不是采集结果」(同 ticker 真采集时由 replaceBars 清)
+  store.setMeta(demoDataKey(demo.ticker), '1');
   return true;
 }
 

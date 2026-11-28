@@ -80,6 +80,18 @@ describe('applyCollected:A4 单一入库入口的跨链不变量', () => {
     expect(store.getMeta('unadjusted:600036')).toBe('旧原因');
   });
 
+  it('真实日K 入库清 demo 标记;空 bars(跳日采集)不动它(§8 登记项 6)', () => {
+    const store = new InMemoryStore();
+    // 先当成 demo 数据
+    store.setMeta('demo-data:600036', '1');
+    applyCollectedToStore(store, cnPayload());
+    expect(store.getMeta('demo-data:600036')).toBe('');
+    // 跳日采集(无新 bars)→ 不能把标记清掉假的「已采集」
+    store.setMeta('demo-data:600036', '1');
+    applyCollectedToStore(store, cnPayload({ bars: [], skipDaily: true }));
+    expect(store.getMeta('demo-data:600036')).toBe('1');
+  });
+
   it('meta 面不串:CN 只写 f10:/capital:,HK/US 只写 yahoo-*(两链各自封闭)', () => {
     const cn = new InMemoryStore();
     applyCollectedToStore(cn, cnPayload());

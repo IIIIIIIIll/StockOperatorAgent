@@ -67,6 +67,15 @@ export function unadjustedWarning(reason: string): string {
  *  日期 → 读者无法区分(2026-11-27 分析 §8 登记项 2)。
  *  本函数把「哪个槽、哪天的值」说清楚;按日期分组,同一句服务提示词与 UI。
  *  `stale` 为空 → 返回 ''(调用方不必判空)。 */
+/** ⚠ 演示数据：本票未采集，当前日K/名称为内置 demo 集 —— demo 载入标记的标准警句。
+ *
+ *  为什么需要:demo 用真 ticker(600036)入库,屏幕上与真实数据同形。旧实现把
+ *  demo 的 lastDataUpdate 也写成 demo 末根日期 → freshness 门可能判「今日已采」
+ *  而跳过真实采集(2026-11-27 分析 §8 登记项 6)。同句服务提示词与 UI。 */
+export function demoDataWarning(): string {
+  return '⚠ 演示数据：本票尚未采集，以下日K/价格为内置演示集（非真实行情）';
+}
+
 export function staleOverviewText(stale: Record<string, string>): string {
   const byDate = new Map<string, string[]>();
   for (const [slot, asOf] of Object.entries(stale)) {

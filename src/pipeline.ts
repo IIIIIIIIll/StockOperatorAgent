@@ -8,8 +8,8 @@ import type { F10Record } from './f10.ts';
 import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
-import { unadjustedKey, overviewStaleKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
-import { unadjustedWarning, staleOverviewText } from './degradation.ts';
+import { unadjustedKey, overviewStaleKey, demoDataKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
+import { demoDataWarning, unadjustedWarning, staleOverviewText } from './degradation.ts';
 import { yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
 import { fmtNumber } from './format.ts';
@@ -263,14 +263,21 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
     f10Text: deps.f10Text ?? null,
     today,
     indicatorShares: indicatorSharesOf(deps.capital ?? null, market),
-    overviewPatch: market !== 'cn' ? ((store.getStock(ticker)?.overview ?? {}) as NumbersOverview) : null,
-    yahooProfileJson: market !== 'cn' ? store.getMeta(yahooProfileKey(ticker)) : null,
-    yahooAnnualJson: market !== 'cn' ? store.getMeta(yahooAnnualKey(ticker)) : null,
+    overviewPatch: market === 'cn' ? null : ((store.getStock(ticker)?.overview ?? {}) as NumbersOverview),
+    yahooProfileJson: market === 'cn' ? null : store.getMeta(yahooProfileKey(ticker)),
+    yahooAnnualJson: market === 'cn' ? null : store.getMeta(yahooAnnualKey(ticker)),
     unadjustedReason: store.getMeta(unadjustedKey(ticker)),
     overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
   });
   const reports = rawReports.map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
   let info = formatStockOutput(ticker, name, numbers.overview, numbers.daily, reports, market);
+
+  // 演示数据(§8 登记项 6):这票还没采集过,内容是内置 demo 集。
+  // 放在降级警之前 —— 它比任何精度问题都靠前:“这不是行情”。
+  const demoData = store.getMeta(demoDataKey(ticker));
+  if (demoData) {
+    info = `${demoDataWarning()}\n${info}`;
+  }
 
   // 块 1 降级警（§8.1）：Yahoo 链前复权失败时，入库日K 是**未复权**原值，
   // 拆股/除权缺口会被渲染成真实的「涨跌幅」。①标记而非丢数据：价格段仍照常
@@ -279,13 +286,13 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
   // 措辞在 src/degradation.ts 单源(与 DataScreen 横幅同一句,§9.1b)。
   // 键的读取已在 computeStockNumbers 内统一(此处只判空拼首行)。
   if (numbers.unadjustedReason) {
-    info = unadjustedWarning(numbers.unadjustedReason) + '\n' + info;
+    info = `${unadjustedWarning(numbers.unadjustedReason)}\n${info}`;
   }
   // 概览陈旧槽(§8 登记项 2):mergeOverview 保留了旧值时,该值不是当日的。
   // 与降级警同位置、同风格 —— 读者先知道口径,再看数字。
   const staleText = staleOverviewText(numbers.overviewStale);
   if (staleText) {
-    info = staleText + '\n' + info;
+    info = `${staleText}\n${info}`;
   }
 
   // hk/us:Yahoo 画像解析一次,块 1.5(画像文本)与块 3(ROE 回退)共用。
@@ -297,19 +304,19 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
   // 画像缺失/损坏 → 不拼接（不伪造占位段）。
   if (yahooProfile) {
     const profileText = yahooProfileText(yahooProfile, market);
-    if (profileText !== '') info += '\n' + profileText;
+    if (profileText !== '') info += `\n${profileText}`;
   }
 
   safe(progress, `正在计算 ${ticker} 的技术指标...`);
-  info += '\n' + trendIndicatorsText(
+  info += `\n${trendIndicatorsText(
     numbers.indicators,
     ticker,
     numbers.daily.at(-1)?.date ?? '',
-  );
+  )}`;
 
   // 块 3:cn F10 盈利能力;hk/us Yahoo 业绩报告(净利/营收/ROE/EPS,原币单位)
   safe(progress, `正在获取 ${ticker} 的财务指标...`);
-  info += '\n' + (market === 'cn'
+  info += `\n${market === 'cn'
     ? financialIndicatorsText(numbers.profitability, ticker)
     : yahooFinancialIndicatorsText(
         rawReports,
@@ -317,18 +324,18 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
         market,
         { eps: numbers.overview.eps as number | undefined, roePct: numbers.yahooRoePct },
         numbers.annualReports,
-      ));
+      )}`;
 
   // 块 4:cn 现逻辑(注入 mcp 或 TDX_API_KEY 占位);hk/us 走 Google News RSS
   // 情报段(deps.news 预取;未注入 → 旧占位文本逐字不变)
   safe(progress, `正在获取 ${ticker} 的实时市场情报...`);
-  info += '\n' + (market === 'cn'
+  info += `\n${market === 'cn'
     ? (deps.mcp ? deps.mcp(ticker) : fallbackMarketIntel())
-    : (deps.news ? deps.news(ticker) : '（港股/美股暂无实时市场情报源，跳过）'));
+    : (deps.news ? deps.news(ticker) : '（港股/美股暂无实时市场情报源，跳过）')}`;
 
   // 亿信段:开关关或未注入 → 空串(该段自然不出现,对齐 Python 零行为变化)
   const bills = deps.billions ? deps.billions(ticker) : '';
-  if (bills) info += '\n' + bills;
+  if (bills) info += `\n${bills}`;
   return info;
 }
 

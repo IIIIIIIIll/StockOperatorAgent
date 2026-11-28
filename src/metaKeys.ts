@@ -50,6 +50,13 @@ export const unadjustedKey = (ticker: string): string => `unadjusted:${ticker}`;
  *  正是「静默错数」的待门(2026-11-27 分析 §8 登记项 2)。 */
 export const overviewStaleKey = (ticker: string): string => `overview-stale:${ticker}`;
 
+/** 每股演示数据标记 meta 键模板(demo 载入写,真实采集清除;prompt/UI 读)。
+ *  '1' ⇒ 该票当前日K/名称来自内置 demo 集(不是采集结果)。
+ *  为什么需要:demo 数据用真 ticker(600036)入库 —— 无标记则屏幕上无法区分
+ *  演示价格与真实价格,且 demo 的 lastDataUpdate 曾把 freshness 门骗过
+ *  (2026-11-27 分析 §8 登记项 6)。真实采集写入时清空本键。 */
+export const demoDataKey = (ticker: string): string => `demo-data:${ticker}`;
+
 /** 历史归档迁移标记 —— 首次启动把 `soa:last-run` 补成第一条历史(只迁一次;
  *  用户清空历史后不得复活)。历史正文/索引不入 meta(见 app/lib/runArchive.ts)。 */
 export const RUN_HISTORY_MIGRATED_KEY = 'soa:runs-migrated';

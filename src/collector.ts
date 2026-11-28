@@ -10,6 +10,7 @@
 import type { StoreLike } from './store.ts';
 import type { CollectSkipOpts, WebCollectResult } from './webCollect.ts';
 import { freshnessGates, marketToday } from './gates.ts';
+import { demoDataKey } from './metaKeys.ts';
 import type { Market } from './market.ts';
 import { info } from './log.ts';
 
@@ -36,7 +37,13 @@ export function resolveSkipGates(
   const stock = store.getStock(ticker);
   const reports = store.getPerformanceReports(ticker);
   const latestReportDate = reports.reduce((m, r) => (r.report_date > m ? r.report_date : m), '') || null;
-  const gates = freshnessGates(stock?.lastDataUpdate ?? null, latestReportDate, today);
+  const gates = freshnessGates(
+    // demo 数据不算「今日已采集」(§8 登记项 6):它用真 ticker 入库,末根日期可能
+    // 与真实交易日相同;即使将来有人给 demo 又写了 lastDataUpdate,本门也不得放行。
+    store.getMeta(demoDataKey(ticker)) ? null : (stock?.lastDataUpdate ?? null),
+    latestReportDate,
+    today,
+  );
   const skipDaily = opts?.skipDaily ?? gates.dailyFresh;
   const skipF10 = market === 'hk' || market === 'us' ? false : (opts?.skipF10 ?? gates.f10Fresh);
   const skipped: string[] = [];
