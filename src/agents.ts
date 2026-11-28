@@ -13,7 +13,8 @@ import { system_prompt, marketPromptRules, marketAccountingNote, ACCOUNTING_CONV
 // 本文件自 2026-11-28(FR5×DP8)起也不再 import gates.ts —— 日期由编排层递入。
 import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
-import { invokeWithTools, NO_CONCLUSION_TEXT, promptReportText, type ToolLike } from './toolLoop.ts';
+import { invokeWithTools, type ToolLike } from './toolLoop.ts';
+import { EXHAUSTED_NO_ANSWER_TEXT, NO_CONCLUSION_TEXT, promptReportText } from './degradation.ts';
 import { pushReport, safeProgress, safePushDelta, safePushStatus, type ProgressUpdater } from './progress.ts';
 import { error, warn } from './log.ts';
 import { nodeNameFor, promptRoleSpecs, reviseNodeNameFor } from './roleSpecs.ts';
@@ -214,7 +215,10 @@ export class AgentNode {
     // 异常),真实结论照旧 'done'。'retry' 只用于「还会再试」的在途复位。
     const rawContent = typeof response.content === 'string' ? response.content : String(response.content);
     const conclusive = closingFallback === null && rawContent.trim().length > 0;
-    const content = rawContent.trim() ? rawContent : NO_CONCLUSION_TEXT;
+    // 2026-11-28(FR5×DP6):占位文案的选择归角色层 —— 工具层只给 closingFallback。
+    const content = conclusive
+      ? rawContent
+      : (closingFallback === 'tool_calls' ? EXHAUSTED_NO_ANSWER_TEXT : NO_CONCLUSION_TEXT);
     pushReport(this.progressUpdater, stateKey, content);
     safePushStatus(this.progressUpdater, nodeName, conclusive ? 'done' : 'degraded');
     return { messages, [stateKey]: content };

@@ -17,6 +17,35 @@
 //   2. 按市场变化的「本市场无此情报源」注记(pipeline 块 4 的 hk/us 文案)——
 //      市场不同文案就不同,是内容差异而不是措辞漂移。
 
+// ─── 「本轮没产出结论」的三个状态串(2026-11-28,FR5×DP6 移除) ──────────
+// 它们原先住在 src/toolLoop.ts(工具层)。但「失败时写什么话」是**措辞**,不是
+// 工具循环的决策:工具层只该报告「收尾轮没拿到回答」这个事实(closingFallback),
+// 至于把这句话渲染成哪个串、以及它在提示词里怎么改写,归措辞面。
+// 搬到这里之后 src/agents.ts 对 toolLoop 只剩 invokeWithTools 一个 import,
+// FR5×DP6 那一格随之消失(措辞叶子不是 DP)。
+
+/** 收尾轮仍请求工具 → 用尽搜索轮数。UI/状态面用。 */
+export const EXHAUSTED_NO_ANSWER_TEXT = '搜索轮数已用尽，未能生成最终回答';
+/** 收尾轮内容为空。UI/状态面用。 */
+export const NO_CONCLUSION_TEXT = '（本轮未产出结论）';
+
+/** 学科未产出结论时,**提示词里**那一段的文本(§8 登记项 5)。
+ *
+ *  为什么不直接把占位串拼进提示词:上面两个常量是给**状态/UI**看的「本轮没成功」
+ *  标记;它们一旦原样进入多头/空头/经理提示词,就变成一份"看起来像观点的材料" ——
+ *  最终决策建立在"某学科什么都没说"却当成了说过的内容上。这里把两态换成一句
+ *  **显式声明缺失**的话:模型知道那一票是空的,读者也知道。状态值本身不变
+ *  (roleStatus/UI/events 的降级判定继续用原值)。 */
+export const MISSING_DISCIPLINE_TEXT = '（本学科未产出结论：分析失败或超时）';
+
+/** 专家报告状态值 → 提示词段文本。占位结论标成缺失,真实内容原样透传
+ *  (真值路径逐字节不变——golden 提示词测试锁的那几条走的都是这个分支)。 */
+export function promptReportText(stateValue: unknown): string {
+  const text = String(stateValue ?? '');
+  if (text === NO_CONCLUSION_TEXT || text === EXHAUSTED_NO_ANSWER_TEXT) return MISSING_DISCIPLINE_TEXT;
+  return text;
+}
+
 /** 【<label>检索失败】<detail> —— 单个检索源抛错。label 是来源短名(如「公告」)。 */
 export function sourceFailureText(label: string, detail: string): string {
   return `【${label}检索失败】${detail}`;

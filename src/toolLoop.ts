@@ -18,7 +18,12 @@ const FINAL_ROUND_INSTRUCTION =
 
 export interface ToolLike {
   name: string;
-  invoke(args: Record<string, unknown>): unknown;
+  /** 工具返回值契约:**字符串**(或它的 Promise)。所有现行工具(web_search /
+   *  亿信三件套 / MCP)都返回已格式化的文本,由调用方直接作为 ToolMessage content。
+   *  2026-11-28:由 `unknown` 收窄 —— 原来那个 `unknown` 是让调用方无从判断类型,
+   *  只剩下 `String(content)` 一条路。若将来真出现 content_and_artifact 的元组形态,
+   *  在这里把返回类型放宽即可(toolLoop 的 Array.isArray 分支仍保留)。 */
+  invoke(args: Record<string, unknown>): string | Promise<string>;
   /** JSON Schema(OpenAI function parameters 形态;bindTools 序列化用,可选——现有 fake/调用方零改动)。 */
   schema?: Record<string, unknown>;
   /** OpenAI function description(bindTools 序列化用,可选)。 */
@@ -44,26 +49,15 @@ export type LlmCallable =
     }
   | ((payload: unknown, config?: unknown) => Promise<{ content: unknown }>);
 
-/** 收尾轮非合规两态占位文案(AL2;agents.ts 空串守卫复用同一单源)。 */
-export const EXHAUSTED_NO_ANSWER_TEXT = '搜索轮数已用尽，未能生成最终回答';
-export const NO_CONCLUSION_TEXT = '（本轮未产出结论）';
-
-/** 学科未产出结论时,**提示词里**那一段的文本(§8 登记项 5)。
- *
- *  为什么不直接把占位串拼进提示词:NO_CONCLUSION_TEXT / EXHAUSTED_NO_ANSWER_TEXT
- *  是给**状态/UI**看的「本轮没成功」标记;它们一旦原样进入多头/空头/经理提示词,
- *  就变成一份“看起来像观点的材料” —— 最终决策建立在“某学科什么都没说”却当成了
- *  说过的内容上。这里把两态换成一句**显式声明缺失**的话:模型知道那一票是空的,
- *  读者也知道。状态值本身不变(roleStatus/UI/events 的降级判定继续用原值)。 */
-export const MISSING_DISCIPLINE_TEXT = '（本学科未产出结论：分析失败或超时）';
-
-/** 专家报告状态值 → 提示词段文本。占位结论标成缺失,真实内容原样透传
- *  (真值路径逐字节不变——golden 提示词测试锁的那几条走的都是这个分支)。 */
-export function promptReportText(stateValue: unknown): string {
-  const text = String(stateValue ?? '');
-  if (text === NO_CONCLUSION_TEXT || text === EXHAUSTED_NO_ANSWER_TEXT) return MISSING_DISCIPLINE_TEXT;
-  return text;
-}
+// 2026-11-28(FR5×DP6):「本轮没产出结论」的三个串与 promptReportText 已搬到
+// src/degradation.ts(措辞面,不是 DP)。工具层自己不再用它们做文本替换 ——
+// 它只报 closingFallback 这个事实。此处 re-export 只为兼容既有 import。
+export {
+  EXHAUSTED_NO_ANSWER_TEXT,
+  MISSING_DISCIPLINE_TEXT,
+  NO_CONCLUSION_TEXT,
+  promptReportText,
+} from './degradation.ts';
 
 /** invokeWithTools 结果:response 是对外结论载体(content 恒可用——收尾轮非合规
  *  时已替换为占位文案);messages 是真实对话轨迹(真实消息实例,LangGraph 消息
@@ -182,7 +176,9 @@ export async function invokeWithTools(
       );
       onReset?.();
       return {
-        response: { content: disobeyed ? EXHAUSTED_NO_ANSWER_TEXT : NO_CONCLUSION_TEXT },
+        // 2026-11-28(FR5×DP6):不替换文案。工具层只报「为什么没拿到回答」,
+        // 写哪句话归调用方(DP5 角色层)决定 —— 那一格由此消失。
+        response: { content: '' },
         messages: [...messages, final as BaseMessage],
         closingFallback: disobeyed ? 'tool_calls' : 'empty',
       };

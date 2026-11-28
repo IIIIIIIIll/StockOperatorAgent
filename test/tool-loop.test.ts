@@ -262,8 +262,9 @@ describe('tool loop 收尾轮非合规兜底(AL2)', () => {
         maxToolRounds: 2,
         onReset: () => { resets += 1; },
       });
-      // 两态之一(tool_calls 态):结论被占位文案替代
-      expect(response.content).toBe('搜索轮数已用尽，未能生成最终回答');
+      // 2026-11-28(FR5×DP6):工具层不再替换文案 —— 它只报事实(closingFallback),
+      // 写哪句话归调用方(agents.ts 的角色层)。这里断言 content 为空 + 态标记。
+      expect(response.content).toBe('');
       expect(closingFallback).toBe('tool_calls');
       // 有界契约:maxToolRounds + 收尾轮共 3 次 LLM 调用,收尾轮的工具不再执行
       expect(calls).toBe(3);
@@ -294,7 +295,8 @@ describe('tool loop 收尾轮非合规兜底(AL2)', () => {
         tools: [{ name: 'web_search', invoke: () => 'r' }],
         maxToolRounds: 2,
       });
-      expect(response.content).toBe('（本轮未产出结论）');
+      // 2026-11-28(FR5×DP6):工具层只报 empty 态,不再替换文案。
+      expect(response.content).toBe('');
       expect(closingFallback).toBe('empty');
       expect(calls).toBe(3); // 两轮 + 有界收尾轮
       expect(cap.lines.join('\n')).toContain('内容为空');

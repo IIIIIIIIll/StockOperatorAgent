@@ -120,6 +120,29 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  **注意中间态**:这是四格目标集的第一格。只切一格时核心会**变宽**(5 → 7 行,
  *  FR1 入核)—— 这不是退步,是前面反复见过的「宽行记着的那个障碍被摊开」。
  *  四格全切才是 38/110 + tri=true,见 MATRIX_2026_11_28_R2D。 */
+/** 2026-11-28(七):FR5×DP6 移除。工具层不再往角色报告里写占位文案 ——
+ *  `invokeWithTools` 只报 `closingFallback`(事实),写哪句话归 DP5;三个占位串与
+ *  `promptReportText` 一并搬进 `src/degradation.ts`(措辞叶子,不是 DP)。
+ *  FR5 行 `[5,6,10]` → `[5,10]`,40/110 = 36.4%。
+ *
+ *  中间态依旧是核心变宽(→ FR1+FR2+FR3+FR4+FR6+FR8+FR9):剥掉一层表面阻塞后,
+ *  底下那层才现出来。四格全切见 MATRIX_2026_11_28_R2D。 */
+export const MATRIX_2026_11_28_R2F: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 9, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2E: DesignMatrix = {
   dpCount: 11,
   rows: {
