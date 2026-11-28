@@ -571,3 +571,35 @@ the naive version.
 changed. FR4×DP2/DP3/DP4/DP8 are untouched: they describe which *knowledge* assembling the context
 requires, not who starts the request. One cell, not a hub collapse.
 
+### 12.6 Full per-cell audit — and a bookkeeping correction
+
+All 27 remaining cells were re-verified against HEAD and classified inherent / partial / removable.
+See **`docs/ad-scoping-2026-11-28.md`** for the table, the evidence, and the costs.
+
+One correction came out of it, and it is **not** an improvement: `FR7×DP7` never had evidence.
+`grep -n "store\." src/committee.ts src/agents.ts src/roleSpecs.ts src/toolLoop.ts src/webSearch.ts
+src/mcp.ts src/billionsTools.ts` returns **zero** hits — reconciliation consumes values
+(`stock_information` string, `materials` promise), never rows. §12.3 had already written "FR7 rides on
+pipeline.ts · 0 own · died with it", yet `MATRIX_2026_11_28B/C` kept the 7. The analysis moved; the
+ledger did not.
+
+```text
+2026-11-28D: 26/81 = 32.1%  可三角化=false
+  最小阻塞核心: FR1 + FR2 + FR3 + FR4 + FR5 + FR6 + FR9
+2026-11-28C: 27/81 = 33.3%  可三角化=false
+  最小阻塞核心: FR1 + FR2 + FR4 + FR5 + FR7 + FR9
+```
+
+Read the density drop as bookkeeping, not progress. The minimal obstruction core grows 6 → 7: FR7
+was in the old witness because of a cell that did not exist. The shape of the obstruction changed;
+the conclusion did not.
+
+**The two cheapest real removals, neither yet done:**
+
+| Cell | Move | Cost | Catch |
+|---|---|---|---|
+| `FR7×DP6` | give the manager a tool-free factory (mirror `committee.ts:58-59`) | ~30 min | loses on-demand retrieval during final judgement; contradicts `billionsTools.ts:3` |
+| `FR4×DP8` | make `deps.today` required (`pipeline.ts:248` fallback out) | 1–2 h | no capability loss; ripples into `RunOptions` |
+
+Together: **2 cells for ~2 hours**, an order of magnitude cheaper than the two refactors above.
+

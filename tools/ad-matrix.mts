@@ -60,6 +60,33 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  诚实标注(为什么只值 1 格):素材**仍然**在委员会启动之前就拓好了(并行性
  *  保留),只是发起人从角色变成了编排层。FR4×DP4/DP2/DP3/DP8 不变 —— 它们
  *  描述的是「组装上下文需要哪些知识」,不因发起人变化而变。 */
+/** 2026-11-28(夜间):**账实不符的修正**,不是改进。
+ *
+ *  FR7×DP7 从来没有证据:`grep -n "store\." src/committee.ts src/agents.ts
+ *  src/roleSpecs.ts src/toolLoop.ts src/webSearch.ts src/mcp.ts src/billionsTools.ts`
+ *  → 零命中。仲裁/辩论/终审拿到的全是**值**(events.ts 把 stock_information 字符串
+ *  与 materials promise 放进 state),从不读一行仓储数据。§12.3 已经写了「FR7 rides
+ *  on pipeline.ts · 0 own · died with it」,但 MATRIX_2026_11_28B/C 照旧保留了 7 ——
+ *  分析走到了,账簿没跟上。
+ *
+ *  必须说清楚:密度从 27/81 降到 26/81 **不是设计变好了**,是拿掉了一个从来不存在
+ *  的格子。可三角化结论不变,但最小阻塞核心从 6 个 FR 涨到 7 个 —— 障碍更**分散**
+ *  了,不是更弱了。拿旧常数做对照,不要把这条当成绩。 */
+export const MATRIX_2026_11_28D: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 8],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6],
+    FR8: [5, 7, 8],
+    FR9: [3, 5, 7, 9],
+  },
+};
+
 export const MATRIX_2026_11_28C: DesignMatrix = {
   dpCount: 9,
   rows: {
@@ -199,6 +226,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   for (const [label, matrix] of [
+    ['2026-11-28D', MATRIX_2026_11_28D],
     ['2026-11-28C', MATRIX_2026_11_28C],
     ['2026-11-28B', MATRIX_2026_11_28B],
     ['2026-11-28', MATRIX_2026_11_28],
