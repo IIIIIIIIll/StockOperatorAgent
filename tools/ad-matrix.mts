@@ -84,6 +84,39 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  诚实标注:DP8 仍连着 FR2/FR5/FR8。FR5 那条(`agents.ts:262` 的
  *  `getLastBusinessDay(marketToday(market))`)未动 —— 必须先把「周末回溯」的
  *  覆盖搬到新注入点,否则拆完会静默丢功能且没有测试变红。 */
+/** 2026-11-28:**从代码重新推导后的矩阵**(11 FR × 11 DP)。
+ *
+ *  旧矩阵(9×9)不是“算错了一格”,而是**量错了对象**:
+ *  - 旧 FR1「解断 ticker 属于哪个市场」并不存在 —— 市场是用户手选的
+ *    (`app/App.tsx:63`),`detectMarket` 根本不在输入边界上被调;
+ *  - 旧 FR8 把三件事撑成一行(新鲜度/恢复上次/归档浏览);
+ *  - 旧 C2/C3 实际是两个 FR(运行控制、运行配置),当约束挤掉了;
+ *  - 旧 9 个 DP 里没有「编排」(src/events.ts 被归入 DP9 展示)、
+ *    没有「配置/能力门/组装根」、没有 llm/retry。
+ *
+ *  计数规则也从未写明。本矩阵用 R2(决策面):
+ *  **X=1 当且仅当 DP 拥有的某个决策(分支/开关/存储布局/读时钟/拓不拓)
+ *  能在不以参数形式出现在 FR 接口上的前提下改变 FR 的输出；传进来的值
+ *  不论是怎么算出来的都不算格子。**
+ *
+ *  11! = 39.9M 排列,跑起来很慢 —— 默认打印循环不包含它,用 AD_FULL=1 开启。 */
+export const MATRIX_2026_11_28_R2: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 8, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR10: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11],
+    FR11: [2, 5, 6, 7, 9, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28E: DesignMatrix = {
   dpCount: 9,
   rows: {
@@ -252,7 +285,12 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 }
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
+  // 11×11 的 R2 矩阵要枚举 39.9M 个排列(比 9! 大 110 倍),默认不跑。
+  const all: Array<readonly [string, DesignMatrix]> = process.env.AD_FULL === '1'
+    ? [['2026-11-28-R2', MATRIX_2026_11_28_R2]]
+    : [];
   for (const [label, matrix] of [
+    ...all,
     ['2026-11-28E', MATRIX_2026_11_28E],
     ['2026-11-28D', MATRIX_2026_11_28D],
     ['2026-11-28C', MATRIX_2026_11_28C],
