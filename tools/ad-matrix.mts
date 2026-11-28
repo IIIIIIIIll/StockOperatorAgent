@@ -248,6 +248,40 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  附带:**三名裁定者一致指出我给的证据有两处是错的**(详见文档 §12.12),
  *  其中 `src/committee.ts:15` 的 `getCapabilitySwitches` 是**死 import**(全文零调用),
  *  已删。 */
+/** 2026-11-28(十四):`FR2×DP11` 与 `FR11×DP2` **双向都是多记** —— 36/99 = 36.4%。
+ *
+ *  原本要做的重构是「让采集不读开关,改收已解析的策略对象」。查下来**这个耦合不存在**:
+ *   · 整个 DP2(collector / webCollect / applyCollected / tdx / yahoo / eastmoney / news /
+ *     collectorSelection)**没有任何模块 import `switches.ts`**;
+ *   · 决定发生在**调用方**:`app/lib/runner.ts:211` `if (!billionsEnabled('FINDB') || !apiKey)
+ *     return undefined;` —— 然后把闭包当值注入。
+ *
+ *  这正是三个裁定者用过的排除条款:「值由调用方提供 → 非真」。同一个理由也倒过来适用
+ *  FR11×DP2(设置不读采集)。
+ *
+ *  这是同一家族的第 6、7 处记账错(前五处:FR5×DP6 漏记、FR8×DP9、FR1×DP2、FR6×DP2、
+ *  FR11×DP7 漏记),共同特征全是**“看着像耦合,其实是调用方在接线”**。
+ *
+ *  注意:**环没变**(仍是 `{FR11,FR2,FR3,FR4,FR5,FR6,FR8}`) —— FR2 与 FR11 还有
+ *  其它路径(FR2→FR8→FR11、FR11→FR6→FR3→FR2)。所以「一个 7 人环」的结论
+ *  在这两格删掉后仍然成立。
+ *
+ *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+export const MATRIX_2026_11_28_R2O: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 5, 6, 10],
+    FR8: [1, 5, 7, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2N: DesignMatrix = {
   dpCount: 11,
   rows: {
