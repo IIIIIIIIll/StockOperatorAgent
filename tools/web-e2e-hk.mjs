@@ -36,7 +36,14 @@ const STORE_TICKER =
     : TICKER_INPUT.toUpperCase());
 /** 真采集(Yahoo 全量日K 分页 + quoteSummary + 5 分钟K + 新闻)比 demo 慢:
  *  90s 只是「拿到结果」的量级下限,180s 给网络慢的机器留余量。 */
-const ANALYZE_TIMEOUT_MS = Number(process.env.SOA_E2E_ANALYZE_MS ?? (process.env.LLM_API_KEY ? 600_000 : 180_000));
+/** 分析等待上限。真实 LLM 一次 7 角色委员会实测 1151~1243s(tools/android-e2e.mjs
+ *  头部记录的同一次真实分析);2026-11-28 web 端跑 :llm 车道时用 600s 卡在一半 ——
+ *  t=584s 才 3/7 角色完成,脚本报「未见分析完成」而其实是它自己等不及。
+ *  所以有键时给 30 分钟(测量值 ×1.5 留余量),演示模式仍然是 3 分钟。 */
+const ANALYZE_TIMEOUT_MS = Number(
+  process.env.SOA_E2E_ANALYZE_MS
+  ?? (process.env.LLM_API_KEY || process.env.EXPO_PUBLIC_LLM_API_KEY ? 1_800_000 : 180_000),
+);
 /** 真 LLM 三键(缺 → 委员会走占位 stub,分析秒级完成)。经 `node --env-file=.env`
  *  或 shell 环境注入;**不落命令行、不打印值**。 */
 const LLM_KEYS = {
