@@ -93,6 +93,25 @@ export interface PromptRoleSpec extends RoleSpec {
   promptLabel: string;
 }
 
+/** state 键 → 图节点名。
+ *
+ *  agents.ts 不再手写节点名字面量(2026-11-28):同一份表既装图(committee.ts)
+ *  又定事件流的 node→roleKey 映射(events.ts),两端各写一份字面量的时代结束。
+ *  查不到 → **抛错**。静默回退到字面量正是当年「改一边、另一边失声」的成因。 */
+export function nodeNameFor(stateKey: string): string {
+  const spec = ROLE_SPECS.find((s) => s.stateKey === stateKey);
+  if (spec === undefined) throw new Error(`未知角色 stateKey:${stateKey}(见 src/roleSpecs.ts 的 ROLE_SPECS)`);
+  return spec.nodeName;
+}
+
+/** 对抗修订轮的节点名(trader 专属:初稿与修订写同一个 stateKey,但 nodes 不同,
+ *  事件流靠 node 区分轮次)。查不到 → 抛错(同上)。 */
+export function reviseNodeNameFor(stateKey: string): string {
+  const spec = ROLE_SPECS.find((s) => s.stateKey === stateKey);
+  if (spec?.reviseNodeName === undefined) throw new Error(`角色无修订节点:${stateKey}`);
+  return spec.reviseNodeName;
+}
+
 export function promptRoleSpecs(): PromptRoleSpec[] {
   return ROLE_SPECS.filter(
     (s): s is PromptRoleSpec => s.promptLabel !== undefined && s.stateKey !== undefined,

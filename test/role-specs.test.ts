@@ -5,7 +5,7 @@
 // 角色类,agents.ts 若直接 import committee.ts 会成环。拆分后两份表必须逐条对齐,
 // 否则会「图里跑着一个没人拼提示词的专家」或「提示词里拼一个不存在的节点」。
 import { describe, expect, it } from 'vitest';
-import { ROLE_SPECS, promptRoleSpecs } from '../src/roleSpecs.ts';
+import { ROLE_SPECS, nodeNameFor, promptRoleSpecs, reviseNodeNameFor } from '../src/roleSpecs.ts';
 import { ROLES } from '../src/committee.ts';
 
 describe('roleSpecs.ts ⇄ committee.ts ROLES 一致性', () => {
@@ -43,5 +43,35 @@ describe('roleSpecs.ts ⇄ committee.ts ROLES 一致性', () => {
     const labels = promptRoleSpecs().map((s) => s.promptLabel);
     expect(labels.every((l) => l.trim().length > 0)).toBe(true);
     expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+// ─── 节点名查表(2026-11-28) ──────────────────────────────────────────
+// agents.ts 曾把 7 个 nodeName 字面量各写一遍,与 roleSpecs.ts 的同一字段靠人工
+// 保持相等——改一边、另一边失声(事件流的 node→roleKey 映射静默丢),没有类型错、
+// 没有测试红。现在由 stateKey 反查,两侧不可能不一致。
+describe('nodeNameFor / reviseNodeNameFor:节点名只有一份', () => {
+  it('每个 spec 的 stateKey 都反查回自己的 nodeName(双向覆盖)', () => {
+    for (const spec of ROLE_SPECS) {
+      expect(spec.stateKey).toBeDefined();
+      expect(nodeNameFor(spec.stateKey as string)).toBe(spec.nodeName);
+    }
+    // 反查面覆盖全部 spec —— 不允许存在「有 nodeName 但查不到」的角色
+    expect(ROLE_SPECS.map((s) => nodeNameFor(s.stateKey as string))).toEqual(ROLE_SPECS.map((s) => s.nodeName));
+  });
+
+  it('修订节点名同样单源;无修订节点的角色查它 → 抛错', () => {
+    const traders = ROLE_SPECS.filter((s) => s.reviseNodeName !== undefined);
+    expect(traders.length).toBeGreaterThan(0);
+    for (const spec of traders) {
+      expect(reviseNodeNameFor(spec.stateKey as string)).toBe(spec.reviseNodeName);
+    }
+    // 专家/经理没有修订轮:抛错而不是回退成初稿节点名(回退会把修订轮的事件
+    // 当成初稿重发,UI 上两轮报告混进同一个 tab)
+    expect(() => reviseNodeNameFor('fundamental_analysis')).toThrow();
+  });
+
+  it('未知 stateKey → 抛错(不允许静默回退)', () => {
+    expect(() => nodeNameFor('no_such_role')).toThrow();
   });
 });
