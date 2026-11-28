@@ -181,6 +181,48 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *
  *  也就是说:先前「上层 FR5 已解耦」是**漏记造成的假象**,不是结构优势。
  *  而 FR7 拆成独立行恰好把这个环遮住了(它的出边把耦合导出了核心之外)。 */
+/** 2026-11-28(十一):**全矩阵复核**后的状态 —— 37/110 = 33.6%,耦合拆成两团。
+ *
+ *  四个 scout 按 import 级证据逐格核过(不是推理),在同一个小矩阵里找出**四处记账错**:
+ *
+ *   | 错 | 方向 | 证据 |
+ *   |---|---|---|
+ *   | FR5×DP6 | **漏记**(上一轮 R2K 已补) | agents.ts:15-16 直接 import retry/toolLoop |
+ *   | FR8×DP9 | **多记** | historyController/runArchive/runHistory 对 DP9 零 import |
+ *   | FR1×DP2 | **多记** | startGuards.ts 只 import market.ts(DP1),无任何 collection 调用 |
+ *   | FR6×DP2 | **多记** | prefetch/webSearch/billionsTools/mcp/toolLoop 对 store/collector 零 import;
+ *   |         |            | 采集只存行情/F10/股本,**不存新闻也不存检索结果** |
+ *
+ *  40 格错 4 格,这就是「矩阵现在看起来如何」的真正答案:它一直是手维的,而且漂过。
+ *
+ *  改正后的结构结论变了一个量级:**不是一团 7 人耦合,而是两团**。
+ *   · {FR11, FR2, FR3, FR8} —— 数据底层环:配置→采集→派生→持久化→配置
+ *   · {FR5, FR6} —— 代理层环:角色↔模型/工具
+ *   · 核外:FR1 校验、FR4 上下文组装、FR7 决策、FR9 呈现（全是汇点）
+ *
+ *  两团之间没有环 —— 这是本轮唯一一个既被测量又经得起反驳的结构结论。
+ *  另外两条复核结论(见文档 §12.9):
+ *   · `src/news/googleNews.ts` 归 DP2 **是对的**(无 tool 面、无 LLM 调用、同 yahoo/* 形态),
+ *     但它的输出去向是**提示词文本**(runner.ts:258-282),不落库 —— 所以正确表达是
+ *     FR4×DP2(已有),而 FR6×DP2 就是把它误当成「证据→采集」。
+ *   · `FR8×DP5` **真但窄**:唯一站点是 historyController.ts:18 的 `enabledRoles()`,
+ *     用途是历史条目与新角色集对账。语义合理(加/删角色必须对账旧档)。 */
+export const MATRIX_2026_11_28_R2L: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 10],
+    FR6: [5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2K: DesignMatrix = {
   dpCount: 11,
   rows: {

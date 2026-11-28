@@ -656,3 +656,48 @@ FR4 / FR9 是汇点(只依赖不反依赖),干净;FR7 在核外不是因为它�
    「决策收敛策略」(辩论/修订轮 + 缺失学科的显式声明 + 经理的输出契约)从 DP5/DP4
    里抽成一个独立模块。**这次不做** —— 它属于「抽出来的模块有没有独立行为」这类
    重构,现在没有证据说它比留在 DP5 里更好。
+
+### 12.9 全矩阵复核:40 格里错了 4 格 —— 改正后是**两团**,不是一团
+
+前几节都是按推理改格子。这一轮换成 import 级证据:四个 scout 并行,**逐格**核对
+「这条 FR 是否真的 import / 调用了这个 DP 的模块」,不接受「显然应该依赖」这种说法。
+
+**四处记账错(同一张小矩阵里)**
+
+| 格 | 方向 | 证据 |
+|---|---|---|
+| `FR5×DP6` | **漏记** | `src/agents.ts:15-16` 直接 import `invokeWithRetry`/`streamWithRetry`(retry.ts)、`invokeWithTools`(toolLoop.ts);七个角色没有一个不调 LLM |
+| `FR8×DP9` | **多记** | `historyController.ts` / `runArchive.ts` / `runHistory.ts` 对 DP9 模块零 import;`HistoryPanel` 拿的是 typed props。箭头反向:`HistoryPanel`(DP9)→`runHistory`(DP7) = FR9 的行 |
+| `FR1×DP2` | **多记** | `app/lib/startGuards.ts:6` 只 import `src/market.ts`(DP1);校验路径零 collection 调用 |
+| `FR6×DP2` | **多记** | `prefetch.ts`/`webSearch.ts`/`billionsTools.ts`/`mcp.ts`/`toolLoop.ts` 对 store/collector **零 import**;采集只存行情/F10/股本,**不存新闻、不存检索结果** |
+
+40 格错 4 格。这就是「矩阵现在到底什么样」的真实答案 —— 它一直是手维的,而且已经漂了。
+
+**改正后的结构(`MATRIX_2026_11_28_R2L`,37/110 = 33.6%)**
+
+```text
+{FR11, FR2, FR3, FR8}   数据底层环:配置 → 采集 → 派生 → 持久化 → 配置
+{FR5, FR6}              代理层环:角色 ↔ 模型/工具
+核外(全是汇点)          FR1 校验 · FR4 上下文组装 · FR7 决策 · FR9 呈现
+```
+
+**两团之间没有环。** 这是整轮分析里第一个既被测量、又能被反驳的结构结论:
+设计没有「一团 7 个 FR 的死结」,而是**两个各自闭合的小环 + 四个纯汇点**。
+
+**两条附属复核结论**
+
+1. **`src/news/googleNews.ts` 归 DP2 是对的**(我先前怀疑它该归 DP6,猜错了)。
+   它没有 tool 面、不调 LLM、形态与 `src/yahoo/*` 同族。但它的去向是**提示词文本**
+   (`app/lib/runner.ts:258-282` 的 `makeNewsIntel` 返回一个同步闭包,全程无 `store.*` 写) ——
+   所以正确表达是 `FR4×DP2`(已有那格),而 `FR6×DP2` 恰恰是把「新闻 → 证据」误当成
+   「新闻 → 采集」。
+2. **`FR8×DP5` 真但窄**:唯一站点是 `app/lib/historyController.ts:18` 的
+   `enabledRoles()`,用途是历史条目与新角色集对账。语义合理 —— 加/删角色必须对账旧档。
+
+**DP2 内部还有一处值得记的内聚问题**(不是 FR 格,所以不进矩阵):
+`src/applyCollected.ts` 在**落库时**跑 DP3 派生,意味着采集无法脱离派生单独测。
+
+**所以「让它有自己的模块能否解耦」的答案是**:不能,而且现在能说出为什么 ——
+FR7 零入边,进不了任何环;真正的两团是「配置↔采集↔派生↔持久化」与「角色↔工具」,
+它们各自闭合在自己的层里。**解耦的目标不该是消掉环,而是保证环不外溢** ——
+现在恰恰已经是这样了。
