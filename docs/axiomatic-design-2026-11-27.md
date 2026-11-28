@@ -541,3 +541,33 @@ the no-instruction clause), with a second case for the empty-material fallback;
 billion requests issued, and that `'开始信息面素材检索。。。'` is the first progress message. The
 prefetch extraction can now be attempted with a real rollback signal.
 
+### 12.5 FR4×DP5 removed — **27/81 = 33.3 %**
+
+Done the same day, in two commits: `0c42ec1` moved the implementation to `src/prefetch.ts`
+(behaviour-identical, no cell moved), then the wiring moved — `events.ts` starts
+`prefetchMaterials(...)` **before** building the graph, hands the promise through
+`CommitteeDeps.materials`, and the analyst merely awaits it.
+
+```text
+2026-11-28C: 27/81 = 33.3%  可三角化=false
+  最小阻塞核心: FR1 + FR2 + FR4 + FR5 + FR7 + FR9
+```
+
+FR4's row is now `[2, 3, 4, 8]`. DP5 drops from 6 cells to 5 and stops being the sole widest
+column — it is no longer the coupling hub it was described as in §5.2.
+
+**What the cell actually meant.** Not "the agent imports the fetch module" but "*the agent decides
+when to fetch*" — FR4's acquisition was triggered from inside DP5. `src/agents.ts` now has zero
+references to `prefetchMaterials`, `BillionsClient`, or a searcher; `CommitteeDeps` no longer has a
+`billionsClient` field at all, so the committee **cannot** initiate a fetch even by accident.
+Contract 12 in `test/architecture.test.ts` asserts both halves.
+
+**Parallelism is preserved.** The promise starts before the graph is built, so the four concurrent
+source requests still overlap the other experts' LLM calls. Moving the prefetch *before* the graph
+without a promise would have serialised ~100 s ahead of every run — that was the reason not to do
+the naive version.
+
+**Honest caveat.** The materials are still fetched before the committee runs; only the initiator
+changed. FR4×DP2/DP3/DP4/DP8 are untouched: they describe which *knowledge* assembling the context
+requires, not who starts the request. One cell, not a hub collapse.
+

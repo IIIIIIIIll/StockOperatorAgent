@@ -3,6 +3,7 @@ import { AIMessage, SystemMessage, type BaseMessage } from '@langchain/core/mess
 import { ROLES, buildEdges, buildNodeNames, enabledRoles, informationAnalystEnabled, makeInvestmentCommittee, type CommitteeDeps } from '../src/committee.ts';
 import type { BillionsClient, SearchOptions } from '../src/billionsClient.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { prefetchMaterials } from '../src/prefetch.ts';
 
 // env DISABLED 键修改后同步配置面(getCapabilitySwitches 未注入时从 env 反推;
 // 显式注入优先——本文件用例走 env 驱动语义,与旧行为等价)。
@@ -234,7 +235,7 @@ describe('亿信 client 注入接线（C1:committee deps → 分析师预抓）'
     syncSwitches(); // 全开默认态同步
   });
 
-  it('deps.billionsClient 注入 → 分析师预抓三源+twitter 命中 fake client（web 端 key 生效）', async () => {
+  it('deps.materials 送达分析师:预抓在编排层发起、委员会只透传(FR4×DP5 后)', async () => {
     const { client, calls } = makeFakeBillionsClient({
       search: async (_query, opts) => ({
         result: [{ content: [{ title: `结果-${opts?.source}`, link: `https://e.example/${opts?.source}`, snippet: '摘要', date: '2026-08-01' }] }],
@@ -245,10 +246,12 @@ describe('亿信 client 注入接线（C1:committee deps → 分析师预抓）'
     });
     const { final } = await runGraph(
       { WEB_SEARCH_DISABLED: '1', BILLIONS_API_KEY: undefined },
-      { billionsClient: client },
+      // 生产接线(events.ts):建图前起 promise。委员会自此**无权发起拓取** ——
+      // CommitteeDeps 已无 billionsClient 字段,本用例钉的就是这个新契约。
+      { materials: prefetchMaterials('600036', { client }) },
     );
-    // 注入的 client 经工厂装配进分析师：预抓顺序三源 → twitter（agent 级素材
-    // 断言见 agents.test.ts；此处证明委员会接线把 client 送达预抓调用点）
+    // 预抓顺序三源 → twitter（agent 级素材断言见 agents.test.ts；此处证明
+    // 委员会不改写、不重建地把它交给分析师）
     expect(calls.map((c) => [c.method, c.query])).toEqual([
       ['search', '600036 公告'],
       ['search', '600036 券商研报'],
@@ -258,11 +261,11 @@ describe('亿信 client 注入接线（C1:committee deps → 分析师预抓）'
     expect(final.information_analysis).toBe('INFO_REPORT');
   });
 
-  it('注入无 key client（主闸关）→ 亿信零请求,报告照常（无 key 行为与现状一致）', async () => {
+  it('无 key client（主闸关）→ 亿信零请求,报告照常（无 key 行为与现状一致）', async () => {
     const { client, calls } = makeFakeBillionsClient({}, false);
     const { final } = await runGraph(
       { WEB_SEARCH_DISABLED: '1', BILLIONS_API_KEY: undefined },
-      { billionsClient: client },
+      { materials: prefetchMaterials('600036', { client }) },
     );
     expect(calls).toEqual([]); // 亿信路径静默关闭（对齐 Python 主闸），不触网
     expect(final.information_analysis).toBe('INFO_REPORT'); // 固定回退文本路径照常

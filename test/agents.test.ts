@@ -6,6 +6,7 @@ import { getLastBusinessDay, marketToday } from '../src/gates.ts';
 import { BillionsApiError, BillionsClient, type SearchOptions } from '../src/billionsClient.ts';
 import type { SearchResult } from '../src/webSearch.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { prefetchMaterials } from '../src/prefetch.ts';
 import type { ProgressUpdater } from '../src/progress.ts';
 import { isAbortError } from '../src/timeout.ts';
 
@@ -67,7 +68,14 @@ async function runAnalyst(
       info: (m: string) => { progress.push(m); },
       pushReport: () => {},
     } as unknown as ProgressUpdater;
-    const analyst = new CapturingAnalyst(stubLlm() as never, config, updater, fake, client);
+    // 2026-11-28(FR4×DP5):角色不再自己抓取 —— 编排层起 promise、角色只 await。
+    // 测试照生产接线做:先 prefetchMaterials,再把同一个 promise 交给分析师。
+    const materials = prefetchMaterials('600036', {
+      searcher: fake,
+      client,
+      signal: (config as { signal?: AbortSignal } | undefined)?.signal,
+    });
+    const analyst = new CapturingAnalyst(stubLlm() as never, config, updater, materials);
     await analyst.information_analyst({ target_stock_ticker: '600036', stock_information: 'dummy info' });
     return { query: analyst.captured ?? '', calls, progress };
   } finally {

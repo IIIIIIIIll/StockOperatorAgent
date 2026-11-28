@@ -49,6 +49,32 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  诚实标注(为什么只值 1 格):store 的读取没有消失,只是从 DP4 的「文本组装」
  *  移到 DP4 的「输入装配」(`readStockInputs` 仍在调 store)。矩阵记的是「哪个 FR
  *  **必须认识**仓储」,这一条的答案确实变了:FR4 不必。不可三角化结论未变。*/
+/** 2026-11-28(晚):FR4×DP5 移除。素材预抓的**发起位置**从角色搬到编排层 ——
+ *  `events.ts` 在建图前起 promise,经 `CommitteeDeps.materials` 逆传;
+ *  `BillionsInformationAnalyst` 只 await 它。`src/agents.ts` 自此对
+ *  `prefetchMaterials` / `BillionsClient` / searcher **零引用**。
+ *
+ *  这是本日第二个「把取数据的活从推理层拿出去」的改动(第一个是 FR4×DP7)。
+ *  DP5 的 6 格减到 5 格 —— 它不再独自居首,不再是唯一的最宽列。
+ *
+ *  诚实标注(为什么只值 1 格):素材**仍然**在委员会启动之前就拓好了(并行性
+ *  保留),只是发起人从角色变成了编排层。FR4×DP4/DP2/DP3/DP8 不变 —— 它们
+ *  描述的是「组装上下文需要哪些知识」,不因发起人变化而变。 */
+export const MATRIX_2026_11_28C: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 8],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6, 7],
+    FR8: [5, 7, 8],
+    FR9: [3, 5, 7, 9],
+  },
+};
+
 export const MATRIX_2026_11_28B: DesignMatrix = {
   dpCount: 9,
   rows: {
@@ -173,6 +199,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   for (const [label, matrix] of [
+    ['2026-11-28C', MATRIX_2026_11_28C],
     ['2026-11-28B', MATRIX_2026_11_28B],
     ['2026-11-28', MATRIX_2026_11_28],
     ['2026-11-27', MATRIX_2026_11_27],

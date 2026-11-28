@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { BearishTrader, BillionsInformationAnalyst, BullishTrader, InvestmentManager } from '../src/agents.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { prefetchMaterials } from '../src/prefetch.ts';
 import { EXHAUSTED_NO_ANSWER_TEXT, MISSING_DISCIPLINE_TEXT, NO_CONCLUSION_TEXT } from '../src/toolLoop.ts';
 
 function stubLlm() {
@@ -161,7 +162,9 @@ async function captureInformation(
         return { messages: [], [stateKey]: 'INFO_REPORT' };
       }
     }
-    const analyst = new Cap(stubLlm() as never, {}, null, searcher as never);
+    // 2026-11-28(FR4×DP5):素材由编排层拓好后传入,角色不再自己发起拓取。
+    const materials = prefetchMaterials('600036', { searcher: searcher as never });
+    const analyst = new Cap(stubLlm() as never, {}, null, materials);
     await analyst.information_analyst({ target_stock_ticker: '600036', stock_information: 'S' });
     return captured;
   } finally {

@@ -434,3 +434,25 @@ describe('契约 11:提示词组装不得直接读仓储(FR4×DP7)', () => {
     }
   });
 });
+
+// ─── 契约 12:角色不得自己拓数据(FR4×DP5) ─────────────────────────────
+// 2026-11-28:素材预抓的**发起位置**从角色搬到编排层 —— events.ts 在建图前起
+// promise,经 CommitteeDeps.materials 透传,角色只 await。本契约钉的是那个结果:
+// 角色内部再出现「自己发起拓取」的路径,FR4×DP5 那一格就回来了。
+describe('契约 12:角色不得自己拓数据(FR4×DP5)', () => {
+  it('src/agents.ts 不引用预抓实现 / 亿信 client / 检索器', () => {
+    const agents = fs.readFileSync('src/agents.ts', 'utf8');
+    expect(agents, '素材由编排层拓好传入;角色自己发起预抓即 FR4×DP5 回归')
+      .not.toMatch(/\bprefetchMaterials\b/);
+    expect(agents, '角色不持有亿信 client(它只会拿去发请求)').not.toMatch(/\bBillionsClient\b/);
+    expect(agents, '角色不持有检索器(同上)').not.toMatch(/\bdefaultSearcher\b/);
+  });
+
+  it('发起位置唯一(events.ts);委员会只透传', () => {
+    const events = fs.readFileSync('src/events.ts', 'utf8');
+    expect(events, '编排层是唯一的发起人(建图前起 promise,与专家并行)').toMatch(/prefetchMaterials\(/);
+    const committee = fs.readFileSync('src/committee.ts', 'utf8');
+    expect(committee, '委员会装配角色,不发起网络拓取').not.toMatch(/\bprefetchMaterials\b/);
+    expect(committee, 'CommitteeDeps 的 client 字段已移除(2026-11-28)').not.toMatch(/\.billionsClient\b/);
+  });
+});

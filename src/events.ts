@@ -10,6 +10,7 @@ import { readStockInputs } from './stockInputs.ts';
 import { enabledRoles, makeInvestmentCommittee, type Role } from './committee.ts';
 import { makeLlm } from './llm.ts';
 import type { BillionsClient } from './billionsClient.ts';
+import { prefetchMaterials } from './prefetch.ts';
 import type { Market } from './market.ts';
 import type { ProgressUpdater, RoleStatus } from './progress.ts';
 import type { PipelineDeps } from './pipeline.ts';
@@ -231,7 +232,16 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
         // (@langchain/core chat_models) → OpenAI SDK 取消 socket。
         const config = { ...(opts.config as Record<string, unknown> | undefined ?? { configurable: { thread_id: '1' } }), signal };
         const llm = opts.llm ?? makeLlm();
-        const graph = makeInvestmentCommittee(config, updater, llm as never, opts.tools, { billionsClient: opts.billionsClient, market, roles });
+        // 信息面素材预抓:在**建图前**起 promise —— 抓取发生在编排层,不在角色里
+        // (2026-11-28,FR4×DP5)。仍然与其它专家的 LLM 调用并行:promise 立刻启程,
+        // 信息面节点只是 await 它。角色未注册 → 不起(不要白烧额度)。
+        // .catch 仅防「图早退/节点未跑到」时的 unhandled rejection;取消语义不变
+        // —— 角色 await 同一个 promise,仍会收到 AbortError。
+        const materials = roles.some((r) => r.nodeName === 'information_analyst')
+          ? prefetchMaterials(ticker, { client: opts.billionsClient, signal })
+          : undefined;
+        materials?.catch(() => {});
+        const graph = makeInvestmentCommittee(config, updater, llm as never, opts.tools, { materials, market, roles });
         const initial = {
           messages: [new HumanMessage(`请帮我分析一下 ${ticker}`)],
           target_stock_ticker: ticker,

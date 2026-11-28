@@ -15,11 +15,9 @@ import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
 import { invokeWithTools, NO_CONCLUSION_TEXT, promptReportText, type ToolLike } from './toolLoop.ts';
 import { pushReport, safeProgress, safePushDelta, safePushStatus, type ProgressUpdater } from './progress.ts';
-import { defaultSearcher, type SearchResult } from './webSearch.ts';
-import { BillionsClient } from './billionsClient.ts';
 import { error, warn } from './log.ts';
 import { nodeNameFor, promptRoleSpecs, reviseNodeNameFor } from './roleSpecs.ts';
-import { materialsContext, prefetchMaterials } from './prefetch.ts';
+import { materialsContext } from './prefetch.ts';
 
 export interface LlmLike {
   invoke(payload: unknown, config?: unknown): Promise<{ content: string }>;
@@ -318,19 +316,14 @@ export class BillionsInformationAnalyst extends AgentNode {
     llm: LlmLike,
     config: unknown,
     progressUpdater: ProgressUpdater | null = null,
-    private _searcher: (query: string) => Promise<SearchResult[]> = defaultSearcher(),
-    private _billionsClient?: BillionsClient,
+    /** 已发起的素材预抓。编排层在建图**前**起 promise(见 src/prefetch.ts 头部),
+     *  角色只 await 它 —— 本类自 2026-11-28 起不再自己发起拓取:矩阵里
+     *  FR4×DP5 那一格就是靠「取数据的活回到编排层」而消失的。
+     *  缺省 undefined = 无素材(开关全关/角色未注册)。 */
+    private _materials?: Promise<string[]>,
     market: Market = 'cn',
   ) {
     super(llm, config, progressUpdater, [], information_analyst_message, market);
-  }
-
-  private _prefetch(ticker: string): Promise<string[]> {
-    return prefetchMaterials(ticker, {
-      searcher: this._searcher,
-      client: this._billionsClient,
-      signal: (this.config as { signal?: AbortSignal } | undefined)?.signal,
-    });
   }
 
   async information_analyst(state: StateLike) {
@@ -340,7 +333,7 @@ export class BillionsInformationAnalyst extends AgentNode {
     // → 追加联网回退节（08-10-web-search-fallback，R4）；双失败 → 固定回退
     // 文本（逐字不变，不 raise——error-handling spec 降级风格）。
     safeProgress(this.progressUpdater, '开始信息面素材检索。。。');
-    const context = materialsContext(await this._prefetch(ticker));
+    const context = materialsContext((await this._materials) ?? []);
     // P1（评审 2026-11-21）提示注入面：素材来自公网（新闻/研报/推特/DDG 摘要），
     // 属不可信输入。旧实现把它逐字拼进提示词，而查询模板是固定的
     // （_QUERY_TEMPLATES['web'] = "<ticker> 最新新闻"）—— 谁排到那条摘要，摘要正文

@@ -11,7 +11,6 @@ import {
   BearishTrader, BillionsInformationAnalyst, BullishTrader,
   FundamentalAnalysisExpert, InvestmentManager, TechnicalIndicatorAnalyst, TrendAnalysisExpert,
 } from './agents.ts';
-import type { BillionsClient } from './billionsClient.ts';
 import type { Market } from './market.ts';
 import { billionsEnabled, getCapabilitySwitches } from './switches.ts';
 import { ROLE_SPECS, type RoleKind, type RoleSpec } from './roleSpecs.ts';
@@ -26,11 +25,10 @@ import { ROLE_SPECS, type RoleKind, type RoleSpec } from './roleSpecs.ts';
 export type { RoleKind };
 
 export interface CommitteeDeps {
-  /** 亿信客户端注入（web 端 localStorage key → 信息面分析师预抓三源+twitter）。
-   *  缺省 → 现状：分析师内部回退 new BillionsClient()（无 key，亿信路径静默
-   *  关闭，DDG 兜底）。安全：key 仅存于 client 私有字段——不落日志、不经
-   *  服务端代理，浏览器端直连（billionsClient.ts 契约）。 */
-  billionsClient?: BillionsClient;
+  /** 已发起的素材预抓(编排层建图前起 promise —— 见 src/prefetch.ts 头部)。
+   *  2026-11-28(FR4×DP5):建图不再拿 client、角色不再自己拓数据;本字段就是
+   *  那一格消失的接口 —— **本模块已无权发起拓取**。 */
+  materials?: Promise<string[]>;
   /** 市场（S4）：透传 AgentNode 提示词 {market_rules}/{market_cycle} 与
    *  current_date 时区；缺省 cn —— 与改造前逐字节一致。 */
   market?: Market;
@@ -63,11 +61,11 @@ const expert = (cls: new (llm: LlmLike, config: unknown, progress: ProgressUpdat
 const trader = (cls: new (llm: LlmLike, config: unknown, progress: ProgressUpdater | null, tools: ToolLike[], market?: Market) => unknown): AgentFactory =>
   (llm, config, progress, tools, deps) => new cls(llm, config, progress, tools, deps?.market ?? 'cn');
 
-/** 信息面分析师工厂：透传亿信 client 注入（web 端 localStorage key → 预抓
- *  三源+twitter 生效）。单独工厂而非 expert()：构造器第 5 参 _billionsClient
- *  仅此类支持；无 deps → 与 expert() 路径一致（无 key client 回退，DDG 兜底）。 */
+/** 信息面分析师工厂：只透传**已拓好的**素材（`deps.materials`）。单独工厂
+ *  而非 expert()：构造器第 4 参不是 market。本模块自 2026-11-28 起不持有
+ *  亿信 client、也不发起拓取（FR4×DP5）—— 发起位在 src/events.ts。 */
 const informationAnalyst: AgentFactory = (llm, config, progress, _tools, deps) =>
-  new BillionsInformationAnalyst(llm, config, progress, undefined, deps?.billionsClient, deps?.market ?? 'cn');
+  new BillionsInformationAnalyst(llm, config, progress, deps?.materials, deps?.market ?? 'cn');
 
 /** 角色类工厂表（键 = nodeName）。新增角色:roleSpecs.ts 加 spec + 这里加工厂。 */
 const FACTORIES: Record<string, AgentFactory> = {
@@ -155,8 +153,11 @@ export function makeInvestmentCommittee(
   // 工具注入（08-13-ts-capability-completion）：_tools 提供则使用调用方组装
   // 的工具列表（web 端亿信 key 在 localStorage，App 层组装 web_search +
   // 亿信三件套后注入）；缺省走 webSearch 开关（现状行为逐字节不变）。
-  // deps 注入（phaseout C1）：deps.billionsClient 带 web 端 localStorage key
-  // → 信息面分析师预抓三源+twitter 生效；缺省 → 现状（无 key 回退）。
+  // deps 注入（2026-11-28,FR4×DP5）：deps.materials 是编排层在建图**前**发起的
+  // 素材预抓 promise（src/events.ts）。本模块不拿 client、不发起请求 ——
+  // 只把同一个 promise 交给信息面分析师，它 await 后拼进提示词。
+  // （旧写法是把 client 透传进角色、角色自己拓；那个形状就是矩阵里
+  //  FR4×DP5 那一格。）
   const tools: ToolLike[] = _tools ?? (webSearchEnabled() ? [makeWebSearchTool()] : []);
   const roles = deps?.roles ?? enabledRoles();
   const graph = new StateGraph(StateAnnotation);
