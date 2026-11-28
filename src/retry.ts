@@ -100,6 +100,29 @@ export interface StreamWithRetryOptions extends RetryOptions {
   onDelta?: (delta: string) => void;
   /** 退避前回调(attempt 从 1 计)。 */
   onRetry?: (attempt: number, err: unknown) => void;
+  /** 单次尝试的**空闲**上限(毫秒;默认 IDLE_TIMEOUT_MS,0 = 关)。测试里调小。 */
+  idleTimeoutMs?: number;
+}
+
+/** 单次尝试的**空闲**上限(连续这么久没有新 chunk 就认定连接已死)。
+ *
+ *  为什么不是「总时长上限」:`src/llm.ts:85` 刻意没设请求级 timeout —— 基本面
+ *  分析师的长 prompt / 长生成可达数分钟,总时长超时会误杀**正常**生成。
+ *  但「连续两分钟一个字节都没有」不是长生成,是死 socket。
+ *
+ *  2026-11-28 Android 真机实测(真实 LLM E2E):多头交易员的请求挂死 → 整个分析
+ *  被 RunWatchdog 在 300s 处中止,7 个角色白跑 6 个。加上空闲上限后,挂死的那次
+ *  尝试在 120s 抛可重试错误 → 进入下一次尝试(connection/timeout 命中
+ *  isRetryable),不再拖死整轮。 */
+const IDLE_TIMEOUT_MS = 120_000;
+
+/** 空闲超时错误。消息里带 `timeout` 字样 —— isRetryable 的正则靠它识别。 */
+function idleTimeoutError(ms: number): Error & { code: string } {
+  const err = new Error(`LLM stream idle timeout: ${Math.round(ms / 1000)}s 无新数据(连接可能已死)`) as Error & {
+    code: string;
+  };
+  err.code = 'STREAM_IDLE_TIMEOUT';
+  return err;
 }
 
 /** chunk 文本增量提取:content 为 string 直接取;数组取文本段 join;
@@ -126,6 +149,34 @@ function extractDeltaText(chunk: unknown): string {
  *  tool_call_chunks → tool_calls);失败(含流中途断)同 invokeWithRetry
  *  语义(1s 起 ×2 上限 8s ≤3 次),退避前 warn 照 invokeWithRetry 模式,
  *  耗尽 reraise。返回聚合后消息({content, tool_calls})。 */
+/** 迭代一次,带**空闲**上限:连续 idleMs 没有新 chunk → 拆流 + 抛可重试错误。
+ *  idleMs=0 时退化为普通 next()(测试/关闭空闲检测用)。 */
+async function nextIdle(
+  iterator: AsyncIterator<unknown>,
+  idleMs: number,
+): Promise<IteratorResult<unknown>> {
+  if (!idleMs) return iterator.next();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const idle = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(idleTimeoutError(idleMs)), idleMs);
+    // SAFETY: setTimeout 在 Node 返 Timeout 对象带 unref(),在 RN/browser 返
+    // number 没有该成员 —— 两边共用一份代码,只能运行时探。这里只是「别拖住
+    // 进程退出」的优化,缺失就跳过,不影响定时器本身。
+    (timer as unknown as { unref?: () => void }).unref?.();
+  });
+  try {
+    return await Promise.race([iterator.next(), idle]);
+  } catch (err) {
+    // 死流:主动拆掉底层连接,否则它会继续占着 socket。
+    // **不能 await** —— 卡在 pending await 里的生成器要处理 return() 也得等那个
+    // await 先结束(实测:await 会把 40ms 的空闲超时变成永不返回)。发出去即可。
+    void Promise.resolve(iterator.return?.()).catch(() => {});
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function streamWithRetry(
   llm: StreamableLlm,
   payload: unknown,
@@ -135,18 +186,30 @@ export async function streamWithRetry(
   const attempts = opts?.attempts ?? ATTEMPTS;
   const baseDelay = opts?.baseDelay ?? BASE_DELAY;
   const signal = opts?.signal;
+  const idleMs = opts?.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   let lastErr: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     throwIfAborted(signal);
     try {
       let aggregated: unknown;
-      for await (const chunk of await llm.stream(payload, config)) {
-        // 每个 chunk 查一次:上游 SDK 的取消生效有延迟(已开始的 SSE 帧仍会到),
-        // 这里保证取消后不再往下游多推一个 token。
-        throwIfAborted(signal);
-        const text = extractDeltaText(chunk);
-        if (text) opts?.onDelta?.(text);
-        aggregated = aggregated === undefined ? chunk : concat(aggregated as never, chunk as never);
+      const iterator = (await llm.stream(payload, config))[Symbol.asyncIterator]();
+      try {
+        for (;;) {
+          // 每个 chunk 重新起表:有数据就不算空闲(长生成合法)。
+          const step = await nextIdle(iterator, idleMs);
+          if (step.done) break;
+          const chunk = step.value;
+          // 每个 chunk 查一次:上游 SDK 的取消生效有延迟(已开始的 SSE 帧仍会到),
+          // 这里保证取消后不再往下游多推一个 token。
+          throwIfAborted(signal);
+          const text = extractDeltaText(chunk);
+          if (text) opts?.onDelta?.(text);
+          aggregated = aggregated === undefined ? chunk : concat(aggregated as never, chunk as never);
+        }
+      } finally {
+        // 正常结束 / 抛错都要关迭代器(已关时 return() 返回 done,幂等)。
+        // 同样不 await:错误路径上生成器可能还卡在 pending await 里。
+        void Promise.resolve(iterator.return?.()).catch(() => {});
       }
       if (aggregated === undefined) return { content: '' }; // 空流(零 chunk)
       if (typeof aggregated === 'object' && aggregated !== null) {

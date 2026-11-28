@@ -15,6 +15,14 @@
 //
 // 注意:烘进包里的键是可被解包提取的 —— 这套只在本地/模拟器验证时用,发版构建
 // 不要带 EXPO_PUBLIC_LLM_*。
+//
+// ⚠️ 2026-11-28 实测修正:本脚本只同步 `app/.env`,而**只有 web 端会读它**
+// (`expo export` 会加载 .env;Android release 走的 Gradle `export:embed` 不会)。
+// 验证方法:从 release APK 里解出 assets/index.android.bundle,搜 https:// 主机 ——
+// 自定义 LLM 域名根本不在里面。三个变体都试过(把变量 export 进 gradle 进程、
+// `./gradlew --stop` 换新 daemon、`--rerun-tasks --no-build-cache`),均无效。
+// Android 上要跑真实 LLM,用 tools/android-settings-seed.mjs(走设置面板 UI,
+// 键落 soa-settings.json,与构建方式无关)。
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

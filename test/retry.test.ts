@@ -289,3 +289,67 @@ describe('streamWithRetry (R2)', () => {
     expect(out.content).toEqual([{ type: 'text', text: 'AA' }, { type: 'text', text: 'BB' }]);
   });
 });
+
+// ─── 空闲看门狗(2026-11-28:Android 真实 LLM E2E 挂死复盘) ──────────────
+// 死 socket 不再拖死整轮:连续 idleTimeoutMs 没有新 chunk → 抛可重试错误 → 下一次
+// 尝试。长生成不受影响(只要有 chunk 就重新起表)。Android 实测那次:多头交易员
+// 的请求挂死,RunWatchdog 在 300s 处把整轮中止,7 个角色白跑 6 个。
+describe('streamWithRetry 空闲上限', () => {
+  /** 首个 chunk 之后永久挂起(永不 yield 也永不 done)—— 死 socket 的最小复刻。 */
+  const hungAfterFirst = () => {
+    let released: (() => void) | null = null;
+    return {
+      stream: async () =>
+        (async function* () {
+          yield new AIMessageChunk({ content: '部分' });
+          await new Promise<void>((resolve) => {
+            released = resolve; // 测试结束前不释放 → 永远卡在第二次 next()
+          });
+          yield new AIMessageChunk({ content: '不该到这里' });
+        })(),
+      release: () => released?.(),
+    };
+  };
+
+  it('空闲超时 → 抛含 timeout 的可重试错误(而不是无限等待)', async () => {
+    const hung = hungAfterFirst();
+    try {
+      await expect(streamWithRetry(hung, {}, {}, { idleTimeoutMs: 50, attempts: 1 })).rejects.toThrow(
+        /idle timeout/i,
+      );
+    } finally {
+      hung.release();
+    }
+  });
+
+  it('空闲超时是可重试错误:attempts>1 会再试一次', async () => {
+    let calls = 0;
+    const llm = {
+      stream: async () => {
+        calls += 1;
+        return (async function* () {
+          yield new AIMessageChunk({ content: 'x' });
+          await new Promise(() => {}); // 永久挂起
+        })();
+      },
+    };
+    await expect(
+      streamWithRetry(llm, {}, {}, { idleTimeoutMs: 40, attempts: 2, baseDelay: 0 }),
+    ).rejects.toThrow(/idle timeout/i);
+    expect(calls).toBe(2); // 挂死不是终态 —— 两次尝试都发生
+  });
+
+  it('有 chunk 持续到达 → 不触发空闲上限(长生成合法)', async () => {
+    const llm = {
+      stream: async () =>
+        (async function* () {
+          for (const c of ['长', '生', '成']) {
+            await new Promise((r) => setTimeout(r, 30)); // 每 30ms 一个,总量 > idleMs
+            yield new AIMessageChunk({ content: c });
+          }
+        })(),
+    };
+    const out = await streamWithRetry(llm, {}, {}, { idleTimeoutMs: 80 });
+    expect(out.content).toBe('长生成');
+  });
+});
