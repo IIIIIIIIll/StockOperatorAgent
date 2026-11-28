@@ -6,6 +6,7 @@
 import { HumanMessage } from '@langchain/core/messages';
 import type { StoreLike } from './store.ts';
 import { buildStockInformation } from './pipeline.ts';
+import { readStockInputs } from './stockInputs.ts';
 import { enabledRoles, makeInvestmentCommittee, type Role } from './committee.ts';
 import { makeLlm } from './llm.ts';
 import type { BillionsClient } from './billionsClient.ts';
@@ -47,7 +48,7 @@ export interface FinalReport {
   degraded?: boolean;
 }
 
-export interface RunOptions extends Omit<PipelineDeps, 'store' | 'progress'> {
+export interface RunOptions extends Omit<PipelineDeps, 'inputs' | 'progress'> {
   llm?: unknown; // 注入;缺省 makeLlm()
   config?: unknown;
   /** 运行标签(评审 2026-11-09 P1-1):由控制器的运行代数提供,回填到本运行
@@ -220,7 +221,7 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
         //    Node 侧采集写入 store —— 见 tools/probe.mts;App 端注入/预载)
         const info = buildStockInformation(ticker, {
           ...opts,
-          store,
+          inputs: readStockInputs(store, ticker),
           progress: updater,
           market,
         });

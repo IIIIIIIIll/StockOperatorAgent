@@ -23,6 +23,7 @@ import type { RoleStatus } from '../../src/progress.ts';
 import type { Platform } from '../../src/log.ts';
 import { enabledRoles } from '../../src/committee.ts';
 import { buildStockInformation } from '../../src/pipeline.ts';
+import { readStockInputs } from '../../src/stockInputs.ts';
 import { asiaToday, marketToday } from '../../src/gates.ts';
 import type { WebCollectResult } from '../../src/webCollect.ts';
 import { loadLastRun, saveLastRun } from '../../src/lastRun.ts';
@@ -433,7 +434,7 @@ export class AnalysisController {
       // 演示上下文:预载数据立即生成(采集数据 Tab 运行前有内容;真实运行后覆盖)
       const demoF10 = d.store.getMeta(DEMO_F10_KEY);
       s.stockInformation = buildStockInformation(DEMO_TICKER, {
-        store: d.store,
+        inputs: readStockInputs(d.store, DEMO_TICKER),
         f10Text: demoF10,
         today: asiaToday(), // F20:北京日历日(pipeline 缺省同源;UTC 日清晨会差一天)
       });
@@ -592,7 +593,7 @@ export class AnalysisController {
       // 采集完成立即生成上下文(委员会真 LLM 需数分钟——不等 done 才显示;
       // runner.run 内部同源重算,结果一致,双算成本 ~ms)
       s.stockInformation = buildStockInformation(nt, {
-        store: d.store,
+        inputs: readStockInputs(d.store, nt),
         f10Text,
         snapshot,
         name: stockName,

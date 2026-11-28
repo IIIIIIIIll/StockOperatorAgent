@@ -42,6 +42,28 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  诚实标注(为什么这不是"升级"):两个叶子模块本身现在是「FR4 与 FR9 都 import
  *  的共享面」——若把它当成一个新 DP,矩阵维度就变 9×10,与历史行不可比。
  *  本行只记录"证据可查的格子",不做重新分维;重分维留给下一次完整重跑。 */
+/** 2026-11-28(下午):FR4×DP7 移除。`PipelineDeps.store` → `inputs`,读取搬到
+ *  `src/stockInputs.ts`(装配层的读半边)——`src/pipeline.ts` 自此对 `StoreLike`
+ *  **零引用**:文本组装不认识仓储。DP7 的 5 格减到 4 格,其余行不动。
+ *
+ *  诚实标注(为什么只值 1 格):store 的读取没有消失,只是从 DP4 的「文本组装」
+ *  移到 DP4 的「输入装配」(`readStockInputs` 仍在调 store)。矩阵记的是「哪个 FR
+ *  **必须认识**仓储」,这一条的答案确实变了:FR4 不必。不可三角化结论未变。*/
+export const MATRIX_2026_11_28B: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4, 5, 8],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6, 7],
+    FR8: [5, 7, 8],
+    FR9: [3, 5, 7, 9],
+  },
+};
+
 export const MATRIX_2026_11_28: DesignMatrix = {
   dpCount: 9,
   rows: {
@@ -151,6 +173,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   for (const [label, matrix] of [
+    ['2026-11-28B', MATRIX_2026_11_28B],
     ['2026-11-28', MATRIX_2026_11_28],
     ['2026-11-27', MATRIX_2026_11_27],
     ['2026-11-26', MATRIX_2026_11_26],

@@ -1,14 +1,15 @@
 // build_stock_information 移植 —— 图前 enrichment 唯一组装点
 // 块序对齐 Python:个股信息(StockOutputFormatter)→ 技术指标 → 盈利能力
 // → 实时市场情报(可注入,缺省占位)→ 亿信(开关/注入)。
-// 全部纯函数 + store/注入点,不直接访问网络。
-import type { StoreLike, PerformanceReport } from './store.ts';
+// 全部纯函数 + 注入点,不直接访问网络**也不直接访问仓储**(输入由装配层
+// readStockInputs 读好再传进来 —— 2026-11-28,FR4×DP7)。
+import type { PerformanceReport } from './store.ts';
+import type { StockInputs } from './stockInputs.ts';
 import type { IndicatorRow } from './indicators.ts';
 import type { F10Record } from './f10.ts';
 import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
-import { unadjustedKey, overviewStaleKey, demoDataKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
 import { demoDataWarning, unadjustedWarning, staleOverviewText } from './degradation.ts';
 import { yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
@@ -220,7 +221,10 @@ export function yahooFinancialIndicatorsText(
 // ─── 组装 ─────────────────────────────────────────────────────────────────
 
 export interface PipelineDeps {
-  store: StoreLike;
+  /** 已读好的个股输入(`readStockInputs` 产出)。
+   *  本接口**不含 store**:矩阵里 FR4×DP7 那一格就是靠这个字段的消失而消失的 ——
+   *  要拼上下文先拿到数据,文本组装本身不认识仓储。 */
+  inputs: StockInputs;
   f10Text?: string | null; // F10「主要财务指标」全文(盈利能力块;null → 占位)
   snapshot?: { price: number; high: number; low: number; open: number } | null;
   capital?: { zongguben: number; liutongguben: number } | null;
@@ -233,19 +237,18 @@ export interface PipelineDeps {
   progress?: ProgressUpdater | null;
   /** 市场（S4）：块 1/2 单位与换手率、块 3/4 分支;缺省 cn 逐字节不变。 */
   market?: Market;
-  /** 业绩报告注入（S4,hk/us 块 3 用）;缺省从 store 读。 */
+  /** 业绩报告注入（S4,hk/us 块 3 用）;缺省用 `inputs.reports`。 */
   reports?: PerformanceReport[];
 }
 
 /** build_stock_information 等价：五段拼接（对齐 Python 唯一组装点）。 */
 export function buildStockInformation(ticker: string, deps: PipelineDeps): string {
-  const { store, progress } = deps;
+  const { inputs, progress } = deps;
   const market = deps.market ?? 'cn';
   const today = deps.today ?? marketToday(market);
-  const stock = store.getStock(ticker);
-  const name = deps.name ?? stock?.name ?? ticker;
-  const bars = store.getDatas(ticker);
-  const rawReports = deps.reports ?? store.getPerformanceReports(ticker);
+  const name = deps.name ?? inputs.stock?.name ?? ticker;
+  const bars = inputs.bars;
+  const rawReports = deps.reports ?? inputs.reports;
 
   safe(deps.progress, `正在获取 ${ticker} 的个股信息与财务数据...`);
   // 块 1 概览与两串百分数不再在本函数里现算 —— 统一由 computeStockNumbers 产出
@@ -263,18 +266,18 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
     f10Text: deps.f10Text ?? null,
     today,
     indicatorShares: indicatorSharesOf(deps.capital ?? null, market),
-    overviewPatch: market === 'cn' ? null : ((store.getStock(ticker)?.overview ?? {}) as NumbersOverview),
-    yahooProfileJson: market === 'cn' ? null : store.getMeta(yahooProfileKey(ticker)),
-    yahooAnnualJson: market === 'cn' ? null : store.getMeta(yahooAnnualKey(ticker)),
-    unadjustedReason: store.getMeta(unadjustedKey(ticker)),
-    overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
+    overviewPatch: market === 'cn' ? null : ((inputs.stock?.overview ?? {}) as NumbersOverview),
+    yahooProfileJson: market === 'cn' ? null : inputs.yahooProfileJson,
+    yahooAnnualJson: market === 'cn' ? null : inputs.yahooAnnualJson,
+    unadjustedReason: inputs.unadjustedReason,
+    overviewStaleJson: inputs.overviewStaleJson,
   });
   const reports = rawReports.map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
   let info = formatStockOutput(ticker, name, numbers.overview, numbers.daily, reports, market);
 
   // 演示数据(§8 登记项 6):这票还没采集过,内容是内置 demo 集。
   // 放在降级警之前 —— 它比任何精度问题都靠前:“这不是行情”。
-  const demoData = store.getMeta(demoDataKey(ticker));
+  const demoData = inputs.demoData;
   if (demoData) {
     info = `${demoDataWarning()}\n${info}`;
   }

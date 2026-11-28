@@ -456,3 +456,81 @@ introduced exactly one new split: the adjustment marker stops at the prompt (§9
 highest-value next move is therefore not architectural — **carry the marker into the UI (1–2 h)**
 — followed by provenance on the overview slot (2 h), before touching the big structural item
 (one derivation surface, ~1 day).
+
+---
+
+## 12. Addendum — 2026-11-28 (register closed, FR4×DP7 removed)
+
+Two independent bodies of work landed today. Both are recorded because one closed the correctness
+register and the other changed the matrix itself.
+
+### 12.1 The §8 register is empty
+
+All six silent-wrong-number items plus the prompt-only-marker sub-item are closed. Every fix has a
+test that flips when the fix is reverted (`test/apply-collected.test.ts`, `test/pipeline.test.ts`,
+`test/turnover.test.ts`, `test/demo-data.test.ts`, `test/agents-prompt-golden.test.ts`).
+
+| # | Item | Closed by |
+|---|---|---|
+| 1 | adjclose degraded → unadjusted published | `e9ec993` |
+| 1b | marker is prompt-only | `e9ec993` |
+| 2 | stale overview slots spread as current | `2eca6bd` |
+| 3 | CN qfq event degraded to factor 1.0, log-only | `68db12d` |
+| 4 | approximated 成交额 no marker | `2eca6bd` |
+| 5 | placeholder conclusion treated as analysis | `1bdb874` |
+| 6 | demo bars for the real ticker | `de77315` |
+
+None of these moved a matrix cell. That is the expected outcome and not a failure: the register was
+Axiom 2 (information), the matrix is Axiom 1 (independence). §9.1b's split is closed by
+`src/degradation.ts` owning all four sentences, asserted reachable from both `pipeline.ts` (prompt)
+and `DataScreen.tsx` (UI).
+
+### 12.2 FR4×DP7 removed — **28/81 = 34.6 %**
+
+`PipelineDeps.store` → `PipelineDeps.inputs`. The reads moved to `src/stockInputs.ts`
+(`readStockInputs(store, ticker)`), which is DP4's *input assembly* half. `src/pipeline.ts` no
+longer imports `StoreLike` at all — text assembly does not know the repository exists.
+
+```text
+2026-11-28B: 28/81 = 34.6%  可三角化=false
+  最小阻塞核心: FR1 + FR2 + FR4 + FR5 + FR7 + FR9
+```
+
+§4's table and §5.1's densities are 2026-11-27 snapshots; this block supersedes both. FR4's row is
+now `[2, 3, 4, 5, 8]`.
+
+**The obstruction certificate moved, and that is worth reading.** FR6 dropped out and FR7 entered.
+FR6's old membership followed from FR4→DP7, not from FR6's own row (FR6 = `[5, 6]`, the healthiest
+boundary in the system — §5.3). The certificate is still six FRs and the matrix is still not
+triangular: the conclusion survives, the witness changed.
+
+**Why one cell and not five.** The read did not disappear; it moved from DP4's text assembly to
+DP4's input assembly. The matrix asks "which FR must know that the repository exists", and that
+answer genuinely changed for FR4 only. Recorded as −1.
+
+### 12.3 DP7 scoping: there is no second removable cell
+
+All ~60 non-vendored `store.*` call sites were classified (2026-11-28):
+
+| FR | Consumer files | Sites | Verdict |
+|---|---|---|---|
+| FR2 land | `collector.ts`, `applyCollected.ts`, `tdx/deviceCollect.ts` | 22 | Inherent — writing is what the store is for |
+| FR8 persist | `lastRun.ts`, `historyController.ts` | 4 | Inherent — a run record *is* persistence |
+| FR9 present | `DataScreen`, `runner.ts`, `analysisController`, `LevelsScreen` | 26 | Inherent — the UI reads data; a selector layer moves the edge, does not delete it |
+| FR4 context | `pipeline.ts` | 8 | **Removable — done above** |
+| FR7 reconcile | rides on `pipeline.ts` | 0 own | Shares the FR4 edge; died with it |
+
+DP7 is a repository. Four of its five readers genuinely need it. **Do not budget for a second
+DP7 refactor** — there isn't one to find.
+
+### 12.4 FR4×DP5 shares machinery with 12.2
+
+Moving `_prefetch` out of `BillionsInformationAnalyst` and removing `store` from `PipelineDeps`
+are the same move: *the layer that reasons stops acquiring its own inputs*. Both want an assembler
+that answers "everything we know about ticker X". 12.2 built the first half of that assembler;
+the prefetch is one more field it can fill.
+
+Three prerequisites remain before the prefetch extraction is verifiable (currently it is not):
+no prompt golden for `information_analyst`, no abort test for `_prefetch`, and the progress string
+`'开始信息面素材检索。。。'` is emitted but unasserted. ~4 h of scaffolding, then ~1.5–2 days.
+

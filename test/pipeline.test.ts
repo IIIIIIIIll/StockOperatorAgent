@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { Store, type DailyBar } from '../src/store.ts';
 import { MCP_NO_KEY_TEXT } from '../src/mcp.ts';
 import {
-  buildStockInformation,
+  buildStockInformation as buildWithInputs,
   fallbackMarketIntel,
   financialIndicatorsText,
   fmtNumber,
@@ -13,7 +13,9 @@ import {
   trendIndicatorsText,
   turnoverPct,
   yahooFinancialIndicatorsText,
+  type PipelineDeps,
 } from '../src/pipeline.ts';
+import { readStockInputs } from '../src/stockInputs.ts';
 import { computeAll } from '../src/indicators.ts';
 import { parseIndicatorSection } from '../src/f10.ts';
 import { computeDailyNumbers, indicatorInputOf, indicatorSharesOf } from '../src/stockNumbers.ts';
@@ -41,6 +43,15 @@ function makeStore(): Store {
 }
 
 const SNAPSHOT = { price: 38.8, high: 39.1, low: 38.48, open: 38.9 };
+
+/** 测试侧的旧形状入口(2026-11-28,FR4×DP7):生产侧 `buildStockInformation`
+ *  不再收 store —— 输入由 `readStockInputs` 读好再传(见 src/stockInputs.ts)。
+ *  用例想表达的仍是「给定这个 store,文本长什么样」,所以在这里适配一次,
+ *  而不把 23 个用例各自改成手拼输入对象。 */
+const buildStockInformation = (
+  ticker: string,
+  d: Omit<PipelineDeps, 'inputs'> & { store: Store },
+): string => buildWithInputs(ticker, { ...d, inputs: readStockInputs(d.store, ticker) });
 
 describe('fmtNumber (对齐 Python fmt_number)', () => {
   it('NaN/None → N/A; 数值保留小数位', () => {

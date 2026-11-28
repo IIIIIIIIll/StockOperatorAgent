@@ -219,8 +219,7 @@ describe('契约 4:src 无 declare global 含 DOM 全局名(允许自定义名)'
       const text = lines.map((l) => l.text).join('\n');
       // 找每个 `declare global` 后的平衡花括号块
       const re = /declare\s+global\s*\{/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(text)) !== null) {
+      for (let m = re.exec(text); m !== null; m = re.exec(text)) {
         let depth = 1;
         let i = m.index + m[0].length;
         while (i < text.length && depth > 0) {
@@ -402,5 +401,36 @@ describe('契约 10:展示层不得直接 import 组装/时钟模块(FR9×DP4 / 
   it('app/screens + app/components 不得 import src/gates.ts(时钟只由调用方传入)', () => {
     const offenders = UI.filter((f) => /from '[^']*src\/gates\.ts'/.test(fs.readFileSync(f, 'utf8')));
     expect(offenders, 'UI 不读时钟:today 由 bars 或调用方传入(marketToday 属 FR4×DP8 面)').toEqual([]);
+  });
+});
+
+// ─── 契约 11:组装提示词不得认识仓储(FR4×DP7) ────────────────────────────
+// 2026-11-28 公理化分析:`buildStockInformation` 原先把「从 store 取数」和「拼提示词
+// 文本」写在一个函数体里 —— 矩阵里就是 FR4 行的 DP7 那一格。读取搬到
+// `src/stockInputs.ts` 的 `readStockInputs`(装配层的读半边)后,`src/pipeline.ts`
+// 对仓储接口**零引用**:要拼上下文,先拿到 `PipelineDeps.inputs`。
+//
+// 本契约钉的是「组装里能不能自己伸手去拿数据」。`PerformanceReport` 这个**类型**
+// 仍从 store.ts import(它是记录形状,不是仓储能力)—— 切割的是调用面,不是类型名。
+describe('契约 11:提示词组装不得直接读仓储(FR4×DP7)', () => {
+  const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
+
+  it('src/pipeline.ts 不引用 StoreLike(仓储接口)', () => {
+    expect(pipe, '要数据请让调用方 readStockInputs 后传 inputs;自己拿 StoreLike 就把格子加回来了')
+      .not.toMatch(/\bStoreLike\b/);
+  });
+
+  it('src/pipeline.ts 不出现任何 store.xxx( 调用', () => {
+    expect(pipe, '组装层出现 store.* 即 FR4×DP7 回归').not.toMatch(/\bstore\.\w+\s*\(/);
+  });
+
+  it('读取单源存在且被调用方使用(否则上面两条可静默空转)', () => {
+    const reader = fs.readFileSync('src/stockInputs.ts', 'utf8');
+    expect(reader).toContain('export function readStockInputs');
+    // 两个生产调用方:事件流入口与 App 控制器。都不许再自己 store.get*(ticker)。
+    for (const f of ['src/events.ts', 'app/lib/analysisController.ts']) {
+      expect(fs.readFileSync(f, 'utf8'), `${f} 必须先 readStockInputs 再 buildStockInformation`)
+        .toMatch(/readStockInputs\(/);
+    }
   });
 });
