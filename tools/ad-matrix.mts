@@ -100,6 +100,30 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  不论是怎么算出来的都不算格子。**
  *
  *  11! = 39.9M 排列,跑起来很慢 —— 默认打印循环不包含它,用 AD_FULL=1 开启。 */
+/** 2026-11-28:**FR10 降为约束后的矩阵**。
+ *
+ *  「运行控制」(可观察/可取消/保活/连接恢复)不产任何工件 —— 它是一组施加在每一次运行上的
+ *  性质,按 AD 属约束。它原来的行是 10/11,那个形状本身就是分类错误的证据:一个交付物
+ *  不会用上所有设计参数。降级后FR 行从 11 减到 10(子 FR 已并回父行)。
+ *
+ *  密度 44/110 = 40.0%(降前 54/121 = 44.6%)。降的是**定义开销**,不是耦合。
+ *  约束不进矩阵 —— 它靠测试强制(契约 10-13 就是约束强制),不靠扇入计量。 */
+export const MATRIX_2026_11_28_R2B: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 8, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 9, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 5, 6, 7, 9, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2: DesignMatrix = {
   dpCount: 11,
   rows: {
@@ -287,7 +311,10 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   // 11×11 的 R2 矩阵要枚举 39.9M 个排列(比 9! 大 110 倍),默认不跑。
   const all: Array<readonly [string, DesignMatrix]> = process.env.AD_FULL === '1'
-    ? [['2026-11-28-R2', MATRIX_2026_11_28_R2]]
+    ? [
+      ['2026-11-28-R2B', MATRIX_2026_11_28_R2B],
+      ['2026-11-28-R2', MATRIX_2026_11_28_R2],
+    ]
     : [];
   for (const [label, matrix] of [
     ...all,
