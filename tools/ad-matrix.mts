@@ -169,6 +169,34 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *
  *  风险声明:若不同意「FR8≠展示」这个归类,`tri` 会回 false。这条结论的强度取决于
  *  那三个「零 import」事实,而不是求解器本身。 */
+/** 2026-11-28(十):补上**漏记的** `FR5×DP6` —— 39/110 = 35.5%。
+ *
+ *  R2I 里 FR5 行是 `[5,10]`,没有 DP6。但角色层必然调模型:`src/agents.ts:15-16`
+ *  import `invokeWithRetry`/`streamWithRetry`(retry.ts)与 `invokeWithTools`
+ *  (toolLoop.ts),全是 DP6。七个角色没有一个不调 LLM。
+ *
+ *  这一格太重要了 —— 把它补回去后,耦合核心从 6 人涨到 7 人:
+ *  `{FR1,FR11,FR2,FR3,FR5,FR6,FR8}`,因为 FR5↔FR6 成环(角色调工具层,
+ *  而外部检索 FR6 本身又是作为一个角色实现的)。
+ *
+ *  也就是说:先前「上层 FR5 已解耦」是**漏记造成的假象**,不是结构优势。
+ *  而 FR7 拆成独立行恰好把这个环遮住了(它的出边把耦合导出了核心之外)。 */
+export const MATRIX_2026_11_28_R2K: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1, 2],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [5, 6, 10],
+    FR6: [2, 5, 6, 10],
+    FR7: [5, 6, 10],
+    FR8: [1, 5, 7, 10, 11],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [2, 6, 10, 11],
+  },
+};
+
 export const MATRIX_2026_11_28_R2I: DesignMatrix = {
   dpCount: 11,
   rows: {
