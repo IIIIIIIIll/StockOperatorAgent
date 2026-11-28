@@ -6,6 +6,8 @@ import { getLastBusinessDay, marketToday } from '../src/gates.ts';
 import { BillionsApiError, BillionsClient, type SearchOptions } from '../src/billionsClient.ts';
 import type { SearchResult } from '../src/webSearch.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import type { ProgressUpdater } from '../src/progress.ts';
+import { isAbortError } from '../src/timeout.ts';
 
 // env DISABLED 键修改后同步配置面(消费点惰性读 getCapabilitySwitches,未注入
 // 时从 env 反推——与旧 envDisabledBool 语义等价)。
@@ -42,7 +44,8 @@ async function runAnalyst(
   searcher: (q: string) => Promise<SearchResult[]>,
   env: Record<string, string | undefined>,
   client?: BillionsClient,
-): Promise<{ query: string; calls: string[] }> {
+  config: unknown = {},
+): Promise<{ query: string; calls: string[]; progress: string[] }> {
   const saved: Record<string, string | undefined> = {};
   const keys = ['WEB_SEARCH_DISABLED', 'BILLIONS_DISABLED', 'BILLIONS_API_KEY', ...Object.keys(env)]; // 重复 key 幂等,restore 以对象去重
   for (const k of keys) {
@@ -55,13 +58,18 @@ async function runAnalyst(
   syncSwitches(); // env 修改后配置面反推同步
   try {
     const calls: string[] = [];
+    const progress: string[] = [];
     const fake = async (q: string) => {
       calls.push(q);
       return searcher(q);
     };
-    const analyst = new CapturingAnalyst(stubLlm() as never, {}, null, fake, client);
+    const updater = {
+      info: (m: string) => { progress.push(m); },
+      pushReport: () => {},
+    } as unknown as ProgressUpdater;
+    const analyst = new CapturingAnalyst(stubLlm() as never, config, updater, fake, client);
     await analyst.information_analyst({ target_stock_ticker: '600036', stock_information: 'dummy info' });
-    return { query: analyst.captured ?? '', calls };
+    return { query: analyst.captured ?? '', calls, progress };
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];
@@ -385,5 +393,44 @@ describe('AgentNode market 提示词（S4）', () => {
     const us = await captureSystemText((llm) => new FundamentalAnalysisExpert(llm as never, {}, null, 'us'));
     expect(us).not.toContain('注意财务信息中是当年的累加后数据');
     expect(us).toContain('本数据集美股财务为单季口径');
+  });
+});
+
+// ─── 预抓的两条可验证边界(2026-11-28,FR4×DP5 重构前置) ──────────────────────
+// `_prefetch` 有 4 个并发外网请求 + 逐段取消检查 + 一句进度串,但这三件事此前
+// 都没有断言:取消只在注释里被声称、进度串只被发出未被读取。把预抓搬出 agent
+// (FR4×DP5)之前先把边界钉住,否则那次重构没有回退信号。
+describe('预抓的取消 / 进度边界(FR4×DP5 前置)', () => {
+  it('已取消 → 直接抛 AbortError,一个请求都不发', async () => {
+    const { client, calls } = makeFakeBillionsClient({
+      search: async () => ({ result: [{ content: [{ title: 't', link: 'https://e.example/1', snippet: 's' }] }] }),
+    });
+    const ac = new AbortController();
+    ac.abort();
+    let err: unknown;
+    try {
+      await runAnalyst(async () => [], { BILLIONS_DISABLED: undefined }, client, { signal: ac.signal });
+    } catch (e) {
+      err = e;
+    }
+    expect(isAbortError(err), `预期 AbortError,实际:${String(err)}`).toBe(true);
+    expect(calls, '取消后不得发起任何亿信请求').toEqual([]);
+  });
+
+  it('进度串在最长静默段之前发出(否则用户只看到空转)', async () => {
+    const { progress } = await runAnalyst(async () => [], { WEB_SEARCH_DISABLED: '1' });
+    expect(progress[0]).toBe('开始信息面素材检索。。。');
+  });
+
+  it('未取消时信号不影响预抓(只有已取消才短路)', async () => {
+    const ac = new AbortController();
+    const { query, calls } = await runAnalyst(
+      async () => [{ title: 'x', link: 'y', snippet: 'z' }],
+      {},
+      undefined,
+      { signal: ac.signal },
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(query).toContain('【联网搜索结果】');
   });
 });

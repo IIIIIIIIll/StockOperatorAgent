@@ -534,3 +534,10 @@ Three prerequisites remain before the prefetch extraction is verifiable (current
 no prompt golden for `information_analyst`, no abort test for `_prefetch`, and the progress string
 `'开始信息面素材检索。。。'` is emitted but unasserted. ~4 h of scaffolding, then ~1.5–2 days.
 
+**Update (same day): the scaffolding is in.** `test/agents-prompt-golden.test.ts` now locks the
+`information_analyst` query byte-for-byte (material block + `<external_untrusted_data>` framing +
+the no-instruction clause), with a second case for the empty-material fallback;
+`test/agents.test.ts` now asserts that an already-aborted signal throws `AbortError` with **zero**
+billion requests issued, and that `'开始信息面素材检索。。。'` is the first progress message. The
+prefetch extraction can now be attempted with a real rollback signal.
+
