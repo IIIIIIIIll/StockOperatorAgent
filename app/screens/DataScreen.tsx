@@ -13,7 +13,8 @@ import { changePercentSeries, fmtNumber, turnoverPct } from '../../src/pipeline.
 import { financialTrendSeries, salesGrossMargin } from '../../src/chartData.ts';
 import { fmtDate } from '../../src/format.ts';
 import { marketToday } from '../../src/gates.ts';
-import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
+import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, f10Key, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
+import { unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
 import { parseYahooCapital } from '../../src/yahoo/composeYahooOverview.ts';
 import { parseYahooProfile, ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
@@ -78,6 +79,15 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
   );
   // 涨跌幅:由 bars 现算(复用 pipeline changePercentSeries 公式;首根 NaN → N/A)
   const changePct = React.useMemo(() => changePercentSeries(bars), [bars]);
+  // 前复权降级标记(§8.1 / 2026-11-27 分析 §9.1b):采集链前复权失败时入库日K 是
+  // **未复权**原值,拆股/除权缺口会被下面每一处「涨跌幅」渲染成真实涨跌。
+  // 提示词侧由 pipeline 块 1 加警;pipeline 与 UI 是同一份数据的两个渲染面,
+  // 任一面漏标就会让同一序列在提示词里「含缺口」、在界面上是事实(拆分的系统范围)。
+  // 措辞单源 src/degradation.ts unadjustedWarning;空串/缺键(已复权)→ 不渲染。
+  const unadjustedReason = React.useMemo(
+    () => store.getMeta(unadjustedKey(ticker)) ?? '',
+    [ticker, dataVersion],
+  );
   // 财务跨期趋势:净利润/每股收益取自 performance_reports,销售毛利率取自
   // F10 盈利能力节(financialTrendSeries 内 N/A 期跳过;全空 → [] → 图不渲染);
   // market(S5):标签币种化(cn 亿元/元;hk→亿HKD/HKD、us→亿USD/USD)
@@ -124,13 +134,15 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
   // 概览单行：cn 键集固定；hk/us 额外给股息率（Yahoo 概览槽独有的一键，
   // 旧实现采了但从不展示）。52 周高低/每股收益三市场都有——CN 侧由
   // composeOverview 从日K 与 F10 补齐（2026-11-19 评审遗留的 N/A 格子）。
+  // 涨跌幅/60日/YTD 由未复权 bars 算出 → 降级时标签缀 ⚠，指向顶部横幅。
+  const marked = (label: string): string => (unadjustedReason ? `${label} ⚠` : label);
   const overviewCells: Array<[string, string]> = [
     ['最新价', fmtNumber(overview.latest_price as number, 2)],
-    ['涨跌幅', `${fmtNumber(overview.change_percent as number, 2)}%`],
+    [marked('涨跌幅'), `${fmtNumber(overview.change_percent as number, 2)}%`],
     ['动态PE', fmtNumber(overview.pe_dynamic as number, 2)],
     ['市净率', fmtNumber(overview.pb as number, 2)],
-    ['60日', `${fmtNumber(overview.change_percent_60d as number, 2)}%`],
-    ['YTD', `${fmtNumber(overview.change_percent_ytd as number, 2)}%`],
+    [marked('60日'), `${fmtNumber(overview.change_percent_60d as number, 2)}%`],
+    [marked('YTD'), `${fmtNumber(overview.change_percent_ytd as number, 2)}%`],
     // 52 周高低:Yahoo 概览槽(hk/us);cn 概览无此键 → N/A
     ['52周高低', `${fmtNumber(overview.week_52_high as number, 2)} / ${fmtNumber(overview.week_52_low as number, 2)}`],
     ['货币', marketInfo(market).currency],
@@ -164,6 +176,14 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     <ScrollView style={styles.container}>
       {/* 采集数据 header:市场徽标(marketInfo.label)+ ticker(S5) */}
       <Text style={styles.title}>采集数据 · {marketInfo(market).label} {overview.name} ({overview.ticker})</Text>
+
+      {/* 前复权降级横幅(§9.1b):与提示词块 1 同一句(pipeline unadjustedWarning)。
+          位置在标题下、所有数字之上——先声明口径,再展示被该口径影响的数字。 */}
+      {unadjustedReason ? (
+        <View style={styles.degradedBanner}>
+          <Text style={styles.degradedText}>{unadjustedWarning(unadjustedReason)}</Text>
+        </View>
+      ) : null}
 
       {/* 概览单行(货币列:cn CNY / hk HKD / us USD) */}
       <View style={styles.overviewRow}>
@@ -204,7 +224,7 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       {/* 技术图(web 直渲 lightweight-charts;原生 WebView 渲染 chart-view.html) */}
       {klineBars.length > 1 && (
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>技术图(近 {KLINE_N} 根,全部指标)</Text>
+          <Text style={styles.sectionTitle}>技术图(近 {KLINE_N} 根,全部指标){unadjustedReason ? ' · 涨跌幅未复权 ⚠' : ''}</Text>
           <IndicatorChart bars={klineBars} rows={chartRows} changePct={klineChangePct} theme={theme} />
         </View>
       )}
@@ -230,7 +250,8 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
             <Text style={styles.cell}>收</Text>
             <Text style={styles.cell}>高</Text>
             <Text style={styles.cell}>低</Text>
-            <Text style={styles.cell}>涨跌幅</Text>
+            {/* 涨跌幅列:降级时列头显式标口径(单元值本身不便逐格加标记) */}
+            <Text style={styles.cell}>{unadjustedReason ? '涨跌幅·未复权' : '涨跌幅'}</Text>
             {/* 量列头:cn 手 / hk,us 股(S5 市场感知) */}
             <Text style={styles.cell}>{market === 'cn' ? '量(手)' : '量(股)'}</Text>
             <Text style={styles.cell}>换手率</Text>
@@ -345,6 +366,9 @@ function makeStyles(theme: Theme) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: theme.colors.background, padding: theme.spacing.md },
     title: { fontSize: 18, fontWeight: '700', color: theme.colors.text, marginBottom: theme.spacing.md },
+    // 降级横幅:warn 描边 + surface 底(与 ReportContent.staleNotice 同一视觉语言)
+    degradedBanner: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.md, borderWidth: 1, borderColor: theme.colors.warn, padding: theme.spacing.sm, marginBottom: theme.spacing.md },
+    degradedText: { color: theme.colors.warn, fontSize: 12, fontWeight: '600', lineHeight: 18 },
     overviewRow: { flexDirection: 'row', flexWrap: 'wrap', backgroundColor: theme.colors.surface, borderRadius: theme.radius.md, padding: theme.spacing.md, marginBottom: theme.spacing.md, borderWidth: 1, borderColor: theme.colors.border },
     overviewCell: { width: '33%', paddingVertical: 4 },
     overviewLabel: { fontSize: 11, color: theme.colors.textSecondary },

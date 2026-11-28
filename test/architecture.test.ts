@@ -332,3 +332,34 @@ describe('契约 8:Android release bundle 的 node 内建垫依赖在根 package
     expect(pkg.dependencies?.string_decoder, 'string_decoder 被 9007185 误删导致 android release 构建失败(08-29 实证),禁回删').toBeTruthy();
   });
 });
+
+// ─── 契约 9:降级标记必须到达每个渲染面 ─────────────────────────────────────
+// 08-29 之外第二个「标记存在但没人读」实证(2026-11-27 分析 §9.1b):
+// 7c37f3d 把前复权失败写进 `unadjusted:` meta,但只有 pipeline 块 1 读它 ——
+// DataScreen 仍用未复权 bars 现算涨跌幅/图/表并当成事实渲染。同一份入库日K
+// 在提示词里是「含除权缺口」、在界面上是真实涨跌 = **拆分的系统范围**
+// (Axiom 2 违例),且两面各自可单独演进、无人报错。
+//
+// 两条断言防的是这种形态:
+//   1. UI 消费面真的读了这个键(而不只是纯函数存在);
+//   2. 警句字面量只有一个来源 —— 第二个渲染面 import 函数,不手写文案。
+// 任一条失败,都说明「同一份数据两个事实」回来了。
+describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间单源', () => {
+  it('DataScreen 读 unadjusted: 并渲染同一句警句(pipeline 块 1 之外的第二渲染面)', () => {
+    const src = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
+    expect(src, 'DataScreen 必须读 unadjustedKey(ticker) —— 缺则未复权序列在界面上被当成事实')
+      .toContain('store.getMeta(unadjustedKey(ticker))');
+    expect(src, 'DataScreen 横幅必须调用 unadjustedWarning(措辞单源)')
+      .toContain('unadjustedWarning(unadjustedReason)');
+  });
+
+  it('警句字面量只在 src/degradation.ts 出现(禁第二处手写)', () => {
+    // 用「缺口」所在的半句做哨兵:整句在 degradation.ts 的注释与实现出现两次,
+    // 注释里的短语「前复权失败」在 pipeline/DataScreen 解释上下文时合法存在。
+    const SENTINEL = '以下涨跌幅含除权/拆股缺口';
+    const offenders = [...SRC_TS, ...APP_TS]
+      .filter((f) => fs.readFileSync(f, 'utf8').includes(SENTINEL))
+      .filter((f) => !f.endsWith(path.join('src', 'degradation.ts')));
+    expect(offenders, '警句改字只改 src/degradation.ts;其余处一律 import unadjustedWarning').toEqual([]);
+  });
+});

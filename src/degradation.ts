@@ -8,6 +8,8 @@
 //   - 单源检索失败 / 单源空结果 → 【…】方括号分节体(亿信三源、twitter)
 //   - 整条检索通道失败(联网搜索)→ （…）中文括号,半角冒号
 //   - 结构化查询失败(MCP/亿信金融数据库)→ 「<subject>查询失败」短语,可再接标点
+//   - 数据降级(前复权失败)→ ⚠ 前缀警句,提示词块 1 与 DataScreen 顶部横幅共用
+//     同一句(§9.1b:同一份数据不得在两个渲染面表述成两种事实)
 //
 // **不进本模块**的两种:
 //   1. 「能力未配置」类(MCP_NO_KEY_TEXT 等)已在各自能力模块单源(mcp.ts),
@@ -44,4 +46,15 @@ export function queryFailurePhrase(subject: string): string {
 /** （<subject>查询失败：<detail>） —— 查询类失败的标准整句。 */
 export function queryFailureText(subject: string, detail: string): string {
   return `（${queryFailurePhrase(subject)}：${detail}）`;
+}
+
+/** ⚠ 复权失败：以下涨跌幅含除权/拆股缺口（<reason>） —— 前复权降级的标准警句。
+ *
+ *  为什么两个渲染面共用一个函数:降级标记此前只进 pipeline 块 1(提示词),
+ *  DataScreen 的涨跌幅/图/表仍按复权后的口径渲染 → 同一份入库日K 在提示词里
+ *  是「含缺口」、在界面上是事实(2026-11-27 分析 §9.1b,拆分了系统范围)。
+ *  措辞单源后,任一面再加警句不会与另一面漂移;`reason` 非空才调用本函数,
+ *  空串/缺键(已复权)由调用方早退,不产生任何输出(CN 链逐字节不变)。 */
+export function unadjustedWarning(reason: string): string {
+  return `⚠ 复权失败：以下涨跌幅含除权/拆股缺口（${reason}）`;
 }
