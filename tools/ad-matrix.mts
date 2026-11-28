@@ -72,6 +72,33 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  必须说清楚:密度从 27/81 降到 26/81 **不是设计变好了**,是拿掉了一个从来不存在
  *  的格子。可三角化结论不变,但最小阻塞核心从 6 个 FR 涨到 7 个 —— 障碍更**分散**
  *  了,不是更弱了。拿旧常数做对照,不要把这条当成绩。 */
+/** 2026-11-28(夜,二):FR4×DP8 移除。`buildStockInformation` 的
+ *  `deps.today ?? marketToday(market)` 被删,`PipelineDeps.today` 改必填,
+ *  `src/pipeline.ts` 不再 import `gates.ts` —— 读表位置回到入口
+ *  (analysisController / probe),与 FR4×DP5/DP7 同一形状:推理层不自己拓输入。
+ *
+ *  另一个理由比矩阵更硬:`today` 不只是标签,它还决定「最后一段 bar 是不是今天」
+ *  (成交量/额)、YTD 基准年、52 周高低 —— 静默默认值就是静默错数字,
+ *  而那个默认值此前**没有任何测试**覆盖。必填把它变成编译错。
+ *
+ *  诚实标注:DP8 仍连着 FR2/FR5/FR8。FR5 那条(`agents.ts:262` 的
+ *  `getLastBusinessDay(marketToday(market))`)未动 —— 必须先把「周末回溯」的
+ *  覆盖搬到新注入点,否则拆完会静默丢功能且没有测试变红。 */
+export const MATRIX_2026_11_28E: DesignMatrix = {
+  dpCount: 9,
+  rows: {
+    FR1: [1],
+    FR2: [2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [2, 3, 4],
+    FR5: [4, 5, 6, 8],
+    FR6: [5, 6],
+    FR7: [5, 6],
+    FR8: [5, 7, 8],
+    FR9: [3, 5, 7, 9],
+  },
+};
+
 export const MATRIX_2026_11_28D: DesignMatrix = {
   dpCount: 9,
   rows: {
@@ -226,6 +253,7 @@ export function minimalObstruction(matrix: DesignMatrix): string[] | null {
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
   for (const [label, matrix] of [
+    ['2026-11-28E', MATRIX_2026_11_28E],
     ['2026-11-28D', MATRIX_2026_11_28D],
     ['2026-11-28C', MATRIX_2026_11_28C],
     ['2026-11-28B', MATRIX_2026_11_28B],

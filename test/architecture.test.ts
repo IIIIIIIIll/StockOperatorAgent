@@ -456,3 +456,21 @@ describe('契约 12:角色不得自己拓数据(FR4×DP5)', () => {
     expect(committee, 'CommitteeDeps 的 client 字段已移除(2026-11-28)').not.toMatch(/\.billionsClient\b/);
   });
 });
+
+// ─── 契约 13:组装上下文不得读时钟(FR4×DP8) ────────────────────────
+// 2026-11-28:`buildStockInformation` 的 `deps.today ?? marketToday(market)` 被删。
+// `today` 不只是日期标签:它还决定「最后一根 bar 是不是今天」(成交量/额)、
+// YTD 基准年、52 周高低 —— 一个静默默认值就是一组静默错数字,而那个默认值
+// 此前**没有任何测试**覆盖。现在必填,由入口(analysisController / probe)读表。
+describe('契约 13:提示词组装不得读时钟(FR4×DP8)', () => {
+  const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
+
+  it('src/pipeline.ts 不 import gates.ts / 不出现 marketToday', () => {
+    expect(pipe, 'today 由调用方传入;组装层自己读表即 FR4×DP8 回归').not.toMatch(/from '\.\/gates\.ts'/);
+    expect(pipe).not.toMatch(/\bmarketToday\b/);
+  });
+
+  it('PipelineDeps.today 必填(不再允许缺省)', () => {
+    expect(pipe, 'today?: string 会让调用方静默落回未知日期').toMatch(/\btoday: string;/);
+  });
+});

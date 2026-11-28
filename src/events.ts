@@ -69,7 +69,10 @@ export interface RunOptions extends Omit<PipelineDeps, 'inputs' | 'progress'> {
 
 export interface PipelineRunner {
   subscribe(listener: (e: PipelineEvent) => void): () => void;
-  run(ticker: string, opts?: RunOptions): Promise<FinalReport | undefined>;
+  /** `opts` **必填**:`today`(市场本地日历日)自 2026-11-28 起是必填项
+   *  (FR4×DP8 —— pipeline 不再读时钟)。以前 `opts?` 允许 `run(ticker)`,
+   *  那会让 `today` 落回一个未被测的默认值。 */
+  run(ticker: string, opts: RunOptions): Promise<FinalReport | undefined>;
   /** 取消当前运行:复位并发守卫 **并** 中断在飞 LLM 请求。
    *  没有它,看门狗/用户取消后任何后续 run() 都会被 C2 守卫永久拒绝
    *  ("上一次分析仍在进行中"),而 await 永不返回的运行根本不会复位。
@@ -170,7 +173,7 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
       ac?.abort();
     },
 
-    async run(ticker, opts = {}) {
+    async run(ticker, opts) {
       // C2 守卫:入口(任何 await 之前)同步检查+置位 —— 同 tick 二次调用(如
       // __soa.start 直调)即可见 running=true,以 error 事件(busy 语义)拒绝并
       // resolve(undefined);不得启动第二个 pipeline、不得交错事件。

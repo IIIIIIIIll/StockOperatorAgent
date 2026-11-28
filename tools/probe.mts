@@ -18,7 +18,7 @@ import { collectAll } from '../src/tdx/quoteClient.ts';
 import { parseCapitalStructure, parseFinanceIndicatorsAllTables, parseIndicatorSection } from '../src/f10.ts';
 import { composeReports } from '../src/reports.ts';
 import { composeOverview } from '../src/overview.ts';
-import { asiaToday } from '../src/gates.ts';
+import { asiaToday, marketToday } from '../src/gates.ts';
 import { detectMarket, type Market } from '../src/market.ts';
 import { YahooClient } from '../src/yahoo/yahooClient.ts';
 import { collectYahooPayload, getCachedA3, invalidateA3Cache } from '../src/yahoo/deviceYahooCollect.ts';
@@ -71,7 +71,10 @@ async function runFullAnalysis(
   }
 
   const t0 = Date.now();
-  const report = await runner.run(ticker, { ...opts, llm });
+  // 2026-11-28(FR4×DP8):pipeline 不再读时钟,`today` 必填。探针是「图前入口」,
+  // 所以它在这里读表 —— 与 app/lib/analysisController 同一位置。
+  const today = marketToday(opts.market ?? 'cn');
+  const report = await runner.run(ticker, { ...opts, today, llm });
   if (!report) {
     console.error('  分析失败(根因见上方 error 事件),跳过 report.json');
     // CR-41:失败不以 0 退出;并清掉上次结果,避免下游把旧 report.json 当本次

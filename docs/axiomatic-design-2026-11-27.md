@@ -603,3 +603,39 @@ the conclusion did not.
 
 Together: **2 cells for ~2 hours**, an order of magnitude cheaper than the two refactors above.
 
+### 12.7 FR4×DP8 removed — **25/81 = 30.9 %**
+
+`FR7×DP6` was dropped from the plan after a second look: the manager's tool loop carries two
+separate edges — "can look things up" (a real capability, documented at `billionsTools.ts:3`) and
+"the loop can write a placeholder into the verdict" (a risk that `FinalReport.degraded` already
+flags). Deleting the capability to erase a matrix cell is trading the product for the number.
+
+`FR4×DP8` was done instead, and it is the cleanest of the four removals so far:
+`PipelineDeps.today` is now **required**, the `?? marketToday(market)` fallback is gone, and
+`src/pipeline.ts` no longer imports `gates.ts` at all.
+
+```text
+2026-11-28E: 25/81 = 30.9%  可三角化=false
+  最小阻塞核心: FR1 + FR2 + FR4 + FR5 + FR6 + FR8 + FR9
+```
+
+**Three things the audit caught that the plan had wrong:**
+
+1. "No call-site changes needed" was false. Two compile breaks: `src/events.ts:173`
+   (`opts = {}` no longer satisfies `RunOptions`) and `tools/probe.mts:74` — the probe was the
+   fourth consumer and the only one that omitted `today`. Both fixed; `run(ticker, opts)` is now
+   required on the interface, so the compiler asks every entry point for a date.
+2. **`today` is not a label.** It flows into `computeStockNumbers` → `composeOverview`, where it
+   decides whether the last bar counts as the live day (volume/amount), the YTD base year, and the
+   52-week window. A silent default was a silent set of wrong numbers — and that default had
+   **zero test coverage** (all 23 `pipeline.test.ts` calls and all 12 `runner.run` calls in
+   `events.test.ts` already injected a date). Making it required converts that into a compile error.
+3. `src/agents.ts:262` still reads the clock (`getLastBusinessDay(marketToday(market))` for
+   `{current_date}`), so `FR5×DP8` survives. Not touched: injecting a raw date there would drop the
+   weekend rollback from the prompt with **no failing test**, because `agents.test.ts:372-383`
+   recomputes from the real clock and would become an echo. That cell needs the hk/us fake-clock test
+   first (see `docs/ad-scoping-2026-11-28.md` §4).
+
+`test/architecture.test.ts` contract 13 pins the result: `src/pipeline.ts` may not import
+`gates.ts`, and `PipelineDeps.today` must stay required.
+

@@ -7,7 +7,6 @@ import type { PerformanceReport } from './store.ts';
 import type { StockInputs } from './stockInputs.ts';
 import type { IndicatorRow } from './indicators.ts';
 import type { F10Record } from './f10.ts';
-import { marketToday } from './gates.ts';
 import { marketInfo, type Market } from './market.ts';
 import { MCP_NO_KEY_TEXT } from './mcp.ts';
 import { demoDataWarning, unadjustedWarning, staleOverviewText } from './degradation.ts';
@@ -229,7 +228,11 @@ export interface PipelineDeps {
   snapshot?: { price: number; high: number; low: number; open: number } | null;
   capital?: { zongguben: number; liutongguben: number } | null;
   name?: string | null; // 缺省回退 ticker
-  today?: string; // YYYY-MM-DD；缺省 marketToday(market)（cn 即原 asiaToday，逐字节不变）
+  /** 市场本地日历日 YYYY-MM-DD —— **必填**。
+   *  2026-11-28(FR4×DP8):本函数不再读时钟。`today` 不只是一个日期标签:
+   *  它还决定「最后一根 bar 是不是今天」(成交量/额)、YTD 基准年、52 周高低,
+   *  所以一个静默默认值 = 静默错数字。删掉 fallback 后两个调用点考核它。 */
+  today: string;
   /** 实时市场情报注入（cn: TDX MCP;hk/us: Google News RSS）;缺省占位文本。 */
   mcp?: (ticker: string) => string;
   news?: (ticker: string) => string;
@@ -243,9 +246,8 @@ export interface PipelineDeps {
 
 /** build_stock_information 等价：五段拼接（对齐 Python 唯一组装点）。 */
 export function buildStockInformation(ticker: string, deps: PipelineDeps): string {
-  const { inputs, progress } = deps;
+  const { inputs, progress, today } = deps;
   const market = deps.market ?? 'cn';
-  const today = deps.today ?? marketToday(market);
   const name = deps.name ?? inputs.stock?.name ?? ticker;
   const bars = inputs.bars;
   const rawReports = deps.reports ?? inputs.reports;
