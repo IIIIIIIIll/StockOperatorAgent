@@ -458,6 +458,114 @@ export function density(matrix: DesignMatrix): { cells: number; total: number; p
   return { cells, total, pct: (cells / total) * 100 };
 }
 
+// ─── 真耦合分析:所有权映射 → 有向图 → 强连通分量(2026-11-28) ────────────────
+//
+// 前面的 staging 度量说明不了耦合。真正的判据不需要对角线:只要知道**每个 DP 归谁实现**,
+// 就能把「矩形 traceability 矩阵」变成「FRe 之间的有向图」:
+//
+//     FR_i 依赖 DP_j,而 DP_j 归 FR_k 实现  ⟹  边 FR_i → FR_k
+//
+// 在这张图上,FR_i 依赖自己的 DP 是自环(正常:实现自己);**长度 ≥ 2 的环才是耦合**,
+// 因为那意味着两个特性互相依赖对方的基础设施。判定三个值:
+//   · 无环 → 设计已解耦(与密度无关 —— 稠密但无环仍算解耦);
+//   · 有环 → 强连通分量就是耦合核心(可核对的证书);
+//   · 归零的 DP(`null`)→ 它不实现任何 FR,要么是约束/机制,要么是**缺一行 FR**。
+
+/** DP → 实现它的 FR。`null` = 不实现任何 FR(机制/约束),或 FR 表缺了这一行。
+ *
+ *  **这是一条判断,不是数据。** 取值以「该模块是否就是这条 FR 的实现面」为准,
+ *  不按扇入大小猜:DP2 被 6 行引用,但它的实现面就是 FR2;其余五行是**耦合**,
+ *  恰好是这张图要找的东西。想试别的归类就把这个表传进去重算。 */
+export const DEFAULT_DP_OWNER: Record<number, string | null> = {
+  1: 'FR1', // 市场模型:校验请求(规范键/市场识别)的判据
+  2: 'FR2', // 采集:源 + 传输 + 落库
+  3: 'FR3', // 派生:指标/概览/财务序列
+  4: 'FR4', // 上下文组装:五段拼接
+  5: 'FR5', // 角色图 + 注册表
+  6: 'FR6', // 模型调用 + 工具层(支撑「外部检索证据」)
+  7: 'FR8', // 持久化:恢复/历史
+  8: null,  // 市场日历 + 新鲜度 —— 真正的实现面是 FR2.1,但它没被做成矩阵行
+  9: 'FR9', // 展示
+  10: null, // 编排(run control) —— 机制,不是需求;被 6 行引用 = 全层耦合点
+  11: 'FR11', // 配置
+};
+
+/** FRe 之间的依赖图(含自环)。键是 FR 名,值是被它依赖的 FR(去重,含自身)。 */
+export function frDependencyGraph(
+  matrix: DesignMatrix,
+  owners: Record<number, string | null> = DEFAULT_DP_OWNER,
+): Map<string, Set<string>> {
+  const g = new Map<string, Set<string>>();
+  for (const fr of Object.keys(matrix.rows)) g.set(fr, new Set());
+  for (const [fr, dps] of Object.entries(matrix.rows)) {
+    for (const dp of dps) {
+      const owner = owners[dp] ?? null;
+      if (owner === null) continue; // 无主 DP:机制,不产生 FR→FR 边
+      g.get(fr)?.add(owner);
+    }
+  }
+  return g;
+}
+
+/** Tarjan 强连通分量(递归版,节点 <100,不需要迭代器)。返回分量列表,大分量在前。 */
+export function stronglyConnected(graph: Map<string, Set<string>>): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const out: string[][] = [];
+  let counter = 0;
+
+  const strongConnect = (v: string): void => {
+    index.set(v, counter);
+    low.set(v, counter);
+    counter += 1;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of graph.get(v) ?? []) {
+      if (!index.has(w)) {
+        strongConnect(w);
+        low.set(v, Math.min(low.get(v) ?? 0, low.get(w) ?? 0));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v) ?? 0, index.get(w) ?? 0));
+      }
+    }
+    if ((low.get(v) ?? 0) === (index.get(v) ?? 0)) {
+      const comp: string[] = [];
+      for (;;) {
+        const w = stack.pop();
+        if (w === undefined) break;
+        onStack.delete(w);
+        comp.push(w);
+        if (w === v) break;
+      }
+      out.push(comp.sort((a, b) => a.localeCompare(b)));
+    }
+  };
+
+  for (const v of graph.keys()) if (!index.has(v)) strongConnect(v);
+  return out.sort((a, b) => b.length - a.length || a[0].localeCompare(b[0]));
+}
+
+/** 非平凡环(分量 ≥ 2)的集合 —— 有它就意味着设计未解耦。 */
+export function couplingCycles(
+  matrix: DesignMatrix,
+  owners: Record<number, string | null> = DEFAULT_DP_OWNER,
+): string[][] {
+  return stronglyConnected(frDependencyGraph(matrix, owners)).filter((c) => c.length >= 2);
+}
+
+/** 被某一 FR 实现的 DP 列表(反向表,打印用)。 */
+export function dpsOwnedBy(owners: Record<number, string | null> = DEFAULT_DP_OWNER): Map<string, number[]> {
+  const m = new Map<string, number[]>();
+  for (const [dp, fr] of Object.entries(owners)) {
+    if (fr === null) continue;
+    const k = String(fr);
+    m.set(k, [...(m.get(k) ?? []), Number(dp)]);
+  }
+  return m;
+}
+
 /** 最小**排不出工序**的 FR 子集:拿出来单独排也排不出。
  *  作用是给出一个可核对的「阻塞证书」,而不是只说「搜索失败」。
  *  用途已按文件头更正降级:它说明的是工序排不下,不是耦合环。 */
