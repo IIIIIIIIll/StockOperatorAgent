@@ -34,8 +34,19 @@ function numOrZero(v: unknown): number {
   return Number(v);
 }
 
-export function qfqAdjust(bars: Bar[], xdxr: XdxrEventLike[]): Bar[] {
-  if (!bars.length || !xdxr.length) return bars.map((b) => ({ ...b }));
+export interface QfqResult {
+  bars: Bar[];
+  /** 降级原因(每个坏事件一条);[] = 所有事件正常应用。
+   *  为什么返回而不只 warn:坏 xdxr 行会让某个除权事件整体不调价,价格缺口
+   *  留在“前复权”序列里 —— 只写日志等于静默错价(error-handling.md 反模式)。
+   *  调用方应把非空原因一路带到 unadjusted: meta,由提示词与 UI 同时报警
+   *  (2026-11-27 分析 §8 登记项 3)。 */
+  degraded: string[];
+}
+
+export function qfqAdjust(bars: Bar[], xdxr: XdxrEventLike[]): QfqResult {
+  const degraded: string[] = [];
+  if (!bars.length || !xdxr.length) return { bars: bars.map((b) => ({ ...b })), degraded };
   const raw = bars.map((b) => ({ ...b }));
   const closeSeries = bars.map((b) => b.close); // 原始收盘快照（未复权）
   // 降序(新事件在前)逐个事件:每个事件只把自己的比率乘一次,作用对象是「该事件
@@ -67,12 +78,16 @@ export function qfqAdjust(bars: Bar[], xdxr: XdxrEventLike[]): Bar[] {
     if (denominator <= 0) {
       // 除数非正 = xdxr 行坏了(prevClose 缺/为 0)。降级为不调整该事件,但必须留痕:
       // 静默置 1.0 会让一次除权整段价格悄悄错位(error-handling.md 反模式)。
-      warn(`qfq ${ev.tradeDate} 除权分母非正(prevClose=${prevClose}),该事件价因子置 1.0`);
+      const msg = `qfq ${ev.tradeDate} 除权分母非正(prevClose=${prevClose})，该事件价因子置 1.0`;
+      warn(msg);
+      degraded.push(msg);
     }
     const ratioVol = 1 + songguPs + peiguPs - suoguPs;
     const adjustVol = ratioVol > 0; // 缩股等非正因子跳过成交量调整
     if (!adjustVol) {
-      warn(`qfq ${ev.tradeDate} 量因子非正(${ratioVol}),该事件不调整成交量`);
+      const msg = `qfq ${ev.tradeDate} 量因子非正(${ratioVol})，该事件不调整成交量`;
+      warn(msg);
+      degraded.push(msg);
     }
     for (const i of beforeIdx) {
       raw[i].open *= ratioPrice;
@@ -90,7 +105,7 @@ export function qfqAdjust(bars: Bar[], xdxr: XdxrEventLike[]): Bar[] {
     raw[i].changePct = ((raw[i].close - prev) / prev) * 100;
     raw[i].change = raw[i].close - prev;
   }
-  return raw;
+  return { bars: raw, degraded };
 }
 
 // ─── Yahoo adjclose 前复权(hk/us 链) ────────────────────────────────────────

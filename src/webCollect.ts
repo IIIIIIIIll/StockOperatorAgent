@@ -15,6 +15,8 @@ export interface CollectedPayload {
   capitalText: string; // F10「股本结构」节文本(万股);空 → capital null
   /** 同日跳过日K（C8）：bars 为空且不得清空既有日K/lastDataUpdate。 */
   skipDaily?: boolean;
+  /** 前复权降级原因(§8 登记项 3);null = 已复权,**缺省/undefined = 本轮没碰 bars**。 */
+  qfqReason?: string | null;
 }
 
 /** 采集跳过标记（C8 freshness 接线）：按源跳过，部分 fresh 不整体短路。
@@ -80,6 +82,7 @@ export function applyCollectedToStore(
     skipDaily: payload.skipDaily === true,
     f10Text: payload.f10Text,
     capitalText: payload.capitalText,
+    unadjusted: payload.qfqReason,
     now,
   });
 }

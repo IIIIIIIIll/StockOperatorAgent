@@ -29,6 +29,9 @@ export interface CollectedData {
   bars: DailyBar[];
   snapshot: CollectedSnapshot | null;
   capital: { zongguben: number; liutongguben: number } | null; // 总/流通股本(股);失败 → null
+  /** 前复权降级原因(§8 登记项 3);null = 已复权,**undefined = 本轮没碰 bars**
+   *  (skipDaily)→ 调用方不得动既有 unadjusted: 标记。 */
+  qfqReason?: string | null;
 }
 
 const KLINE_PAGE = 800;
@@ -125,8 +128,8 @@ export async function fetchXdxrEvents(client: TdxClient, ticker: string): Promis
 /** 日K + xdxr 事件 → qfq 前复权 bars。接线层负责格式转换：store 契约
  *  YYYY-MM-DD ↔ qfqAdjust 输入契约 YYYYMMDD（adjust.ts 依赖日期字符串比较，
  *  两侧必须同格式）。无事件/转换失败 → 原样返回 raw bars。 */
-export function applyQfq(bars: DailyBar[], events: XdxrEventLike[]): DailyBar[] {
-  if (!bars.length || !events.length) return bars.map((b) => ({ ...b }));
+export function applyQfq(bars: DailyBar[], events: XdxrEventLike[]): { bars: DailyBar[]; reason: string | null } {
+  if (!bars.length || !events.length) return { bars: bars.map((b) => ({ ...b })), reason: null };
   try {
     const input: Bar[] = bars.map((b) => ({
       date: b.date.replace(/-/g, ''),
@@ -137,19 +140,25 @@ export function applyQfq(bars: DailyBar[], events: XdxrEventLike[]): DailyBar[] 
       volume: b.volume ?? NaN,
       amount: b.amount ?? undefined,
     }));
-    return qfqAdjust(input, events).map((b) => ({
-      date: `${b.date.slice(0, 4)}-${b.date.slice(4, 6)}-${b.date.slice(6, 8)}`,
-      open: b.open,
-      close: b.close,
-      high: b.high,
-      low: b.low,
-      volume: b.volume,
-      amount: b.amount ?? null,
-    }));
+    const adjusted = qfqAdjust(input, events);
+    return {
+      bars: adjusted.bars.map((b) => ({
+        date: `${b.date.slice(0, 4)}-${b.date.slice(4, 6)}-${b.date.slice(6, 8)}`,
+        open: b.open,
+        close: b.close,
+        high: b.high,
+        low: b.low,
+        volume: b.volume,
+        amount: b.amount ?? null,
+      })),
+      // 每个坏事件一条原因 —— 带到 unadjusted: 让提示词与界面同报(§8 登记项 3)
+      reason: adjusted.degraded.length ? adjusted.degraded.join('；') : null,
+    };
   } catch (err) {
     // 降级为未复权序列是错价，不能静默（error-handling.md 反模式）。
-    warn(`前复权计算失败 ${bars.length} 根，退回未复权价:${describe(err)}`);
-    return bars.map((b) => ({ ...b }));
+    const reason = `前复权计算失败（${bars.length} 根），退回未复权价：${describe(err)}`;
+    warn(reason);
+    return { bars: bars.map((b) => ({ ...b })), reason };
   }
 }
 
@@ -169,5 +178,8 @@ export async function collectAll(
     fetchStockName(client, ticker, meta.get, meta.set),
     skipDaily ? Promise.resolve([]) : fetchXdxrEvents(client, ticker),
   ]);
-  return { ticker, name, bars: skipDaily ? [] : applyQfq(bars, xdxr), snapshot, capital: null };
+  const qfq = skipDaily
+    ? { bars: [] as DailyBar[], reason: undefined as string | null | undefined }
+    : applyQfq(bars, xdxr);
+  return { ticker, name, bars: qfq.bars, snapshot, capital: null, qfqReason: qfq.reason };
 }

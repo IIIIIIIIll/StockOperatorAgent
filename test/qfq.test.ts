@@ -63,7 +63,7 @@ describe('qfq adjust (AC2)', () => {
       low: b.low,
       volume: b.volume ?? 0,
     }));
-    const actual = qfqAdjust(bars, fixture.xdxr);
+    const { bars: actual } = qfqAdjust(bars, fixture.xdxr);
     const expected = referenceQfq(bars, fixture.xdxr);
     expect(actual.length).toBe(expected.length);
     for (let i = 0; i < expected.length; i++) {
@@ -89,7 +89,7 @@ describe('qfq adjust (AC2)', () => {
     ];
     const rA = (8 - 0.1) / 8;
     const rB = (9 - 0.1) / 9;
-    const out = qfqAdjust(bars, [
+    const { bars: out } = qfqAdjust(bars, [
       { tradeDate: '20230103', fenhong: 1 }, //
       { tradeDate: '20220104', fenhong: 1 },
     ]);
@@ -103,7 +103,7 @@ describe('qfq adjust (AC2)', () => {
 
   it('identity transform when no xdxr events', () => {
     const bars: Bar[] = [{ date: '2026-01-01', open: 1, close: 2, high: 3, low: 0.5, volume: 10 }];
-    const out = qfqAdjust(bars, []);
+    const { bars: out } = qfqAdjust(bars, []);
     expect(out[0].close).toBe(2);
     expect(out[0].volume).toBe(10);
   });
@@ -117,7 +117,7 @@ describe('qfq adjust (AC2)', () => {
       { date: '20250303', open: 10, close: 10, high: 10, low: 10, volume: 1000 },
       { date: '20250304', open: 10.2, close: 10.2, high: 10.2, low: 10.2, volume: 1000 },
     ];
-    const out = qfqAdjust(bars, [{ tradeDate: '20250303', suogu: 5 }]);
+    const { bars: out } = qfqAdjust(bars, [{ tradeDate: '20250303', suogu: 5 }]);
     expect(out[0].close).toBeCloseTo(10, 10); // 5 × 2.0
     expect(out[0].open).toBeCloseTo(10, 10);
     expect(out[0].volume).toBe(1000); // 2000 × 0.5
@@ -137,7 +137,7 @@ describe('qfq adjust (AC2)', () => {
       { date: '20250102', open: 10, close: 10, high: 10, low: 10, volume: 1000 },
       { date: '20250303', open: 8, close: 8, high: 8, low: 8, volume: 1000 },
     ];
-    const out = qfqAdjust(bars, [
+    const { bars: out } = qfqAdjust(bars, [
       { tradeDate: '20250303', fenhong: 0.5, songzhuangu: 3, peigu: 1, peigujia: 4, suogu: 1 },
     ]);
     const den = 10 * (1 + 0.3 + 0.1 - 0.1);
@@ -211,17 +211,28 @@ describe('qfq 生产接线（collectAll → xdxr → qfqAdjust）', () => {
   });
 
   it('applyQfq：YYYY-MM-DD bars + YYYYMMDD 事件 → 复权 + 日期还原为 YYYY-MM-DD', () => {
-    const out = applyQfq(RAW_BARS, [{ tradeDate: '20260710', fenhong: 10.03 }]);
+    const { bars: out, reason } = applyQfq(RAW_BARS, [{ tradeDate: '20260710', fenhong: 10.03 }]);
     const ratio = (20 - 1.003) / 20; // 事件前收盘复权因子（10.03/10 = 1.003 每股）
     expect(out.map((b) => b.date)).toEqual(['2026-07-09', '2026-07-10', '2026-07-13']);
     expect(out[0].close).toBeCloseTo(20 * ratio, 6);
     expect(out[1].close).toBe(19); // 事件当日及之后不复权
     expect(out[2].close).toBe(18.5);
     expect(out[0].amount).toBe(20000); // amount 透传
+    expect(reason).toBeNull(); // 正常应用 → 无降级
   });
 
   it('applyQfq：无事件 → 原样 raw bars', () => {
-    expect(applyQfq(RAW_BARS, [])).toEqual(RAW_BARS);
+    expect(applyQfq(RAW_BARS, [])).toEqual({ bars: RAW_BARS, reason: null });
+  });
+
+  it('applyQfq：除权分母非正 → 价因子置 1.0 但**返回原因**(§8 登记项 3)', () => {
+    // 事件日恰好等于首根之前 → beforeIdx 非空但 prevClose 为 0 的病态行
+    const zeroClose = RAW_BARS.map((b, i) => (i === 0 ? { ...b, close: 0 } : b));
+    const { bars: out, reason } = applyQfq(zeroClose, [{ tradeDate: '20260710', fenhong: 10.03 }]);
+    // 价格未被调整(ratioPrice = 1.0)—— 这正是要报警的那件事
+    expect(out[0].close).toBe(0);
+    expect(reason).not.toBeNull();
+    expect(reason).toContain('除权分母非正');
   });
 
   it('collectAll 全链：xdxr 事件 → bars 前复权，返回形状不变', async () => {

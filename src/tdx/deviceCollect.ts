@@ -113,6 +113,8 @@ export async function collectForDevice(
         f10Text,
         capitalText,
         skipDaily: skipDaily === true,
+        // 前复权降级原因(§8 登记项 3):undefined = 跳过日K 未碰 bars → 不动既有标记
+        qfqReason: collected.qfqReason,
       };
       // 同季跳过 F10:未拉文本 → 缓存文本顶替(applyCollectedToStore 幂等重写)
       if (skipF10 && !payload.f10Text) {

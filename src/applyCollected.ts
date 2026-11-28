@@ -51,6 +51,9 @@ export interface CnApplyInput extends ApplyInputBase {
   f10Text: string | null;
   /** F10「股本结构」节文本;空 → 不写 capital: meta,返回值 capital=null。 */
   capitalText: string | null;
+  /** 前复权降级原因(§8 登记项 3)。**字段缺省** → 不动既有 unadjusted: 标记
+   *  (skipDaily:本轮没碰 bars);null → 已复权,写空串清标记;非 null → 写原因。 */
+  unadjusted?: string | null;
 }
 
 /** HK/US 链(Yahoo):概览槽、报告、股本、画像都由 payload 合成好。 */
@@ -189,6 +192,12 @@ function applyCn(store: StoreLike, input: CnApplyInput): WebCollectResult {
   // 股本结构文本持久化(DataScreen 换手率列消费;缺省不写,读 null → N/A)
   if (input.capitalText) {
     store.setMeta(capitalKey(input.ticker), input.capitalText);
+  }
+  // 前复权降级标记(§8 登记项 3 —— 旧实现只 warn):与 hk/us 的 unadjusted: 同键
+  // 同语义,所以提示词块 1 与 DataScreen 横幅**不需要任何新代码**就能报警。
+  // 字段缺省(skipDaily → 本轮没碰 bars)→ 不动既有标记。
+  if (input.unadjusted !== undefined) {
+    store.setMeta(unadjustedKey(input.ticker), input.unadjusted ?? '');
   }
   return {
     ticker: input.ticker,

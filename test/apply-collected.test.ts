@@ -66,6 +66,20 @@ describe('applyCollected:A4 单一入库入口的跨链不变量', () => {
     expect(yahoo.getPerformanceReports('0700.HK')).toHaveLength(1);
   });
 
+  it('CN 前复权降级写 unadjusted:(§8 登记项 3 —— 旧实现只 warn,提示词与界面都不报)', () => {
+    // 与 hk/us 同键同语义 → pipeline 块 1 与 DataScreen 横幅无需新代码就能报警。
+    const store = new InMemoryStore();
+    applyCollectedToStore(store, cnPayload({ qfqReason: 'qfq 20260710 除权分母非正(prevClose=0)，该事件价因子置 1.0' }));
+    expect(store.getMeta('unadjusted:600036')).toContain('除权分母非正');
+    // 已复权(null)→ 写空串清旧标记
+    applyCollectedToStore(store, cnPayload({ qfqReason: null }));
+    expect(store.getMeta('unadjusted:600036')).toBe('');
+    // 字段缺省(跳过日K 未碰 bars)→ 不动既有标记
+    applyCollectedToStore(store, cnPayload({ qfqReason: '旧原因' }));
+    applyCollectedToStore(store, cnPayload({ qfqReason: undefined }));
+    expect(store.getMeta('unadjusted:600036')).toBe('旧原因');
+  });
+
   it('meta 面不串:CN 只写 f10:/capital:,HK/US 只写 yahoo-*(两链各自封闭)', () => {
     const cn = new InMemoryStore();
     applyCollectedToStore(cn, cnPayload());

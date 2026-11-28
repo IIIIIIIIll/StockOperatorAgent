@@ -70,7 +70,7 @@ describe.skipIf(!LIVE)('live TDX integration (AC7)', () => {
       }));
       // 只做冒烟：复权入口在真实数据上不抛、不丢 bar（复权数值正确性由
       // test/qfq.test.ts 的独立 oracle 负责，不在这里再算一遍）
-      const adj = qfqAdjust(bars, events);
+      const adj = qfqAdjust(bars, events).bars;
       expect(adj.length).toBe(bars.length);
       // F23:ESM 无裸 require —— 顶层 import readFileSync(fixture 块此前恒 ReferenceError)
       const fixture = JSON.parse(readFileSync('test/fixtures/600036_daily.json', 'utf8'));

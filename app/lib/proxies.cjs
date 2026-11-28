@@ -32,6 +32,18 @@ const { SEC_HEADERS } = require('./sec-headers.cjs');
  *  classifyChatResponse)只认这个头。 */
 const PROXY_REJECT_HEADER = 'x-soa-proxy-reject';
 
+/** 字符串是否含控制字符(请求参数消毒用)。
+ *  原先两处写的是字面量正则 /[\x00-\x1f\x7f]/,控制字符类在源码里不可读、
+ *  且 lint(no-control-regex)会把它当错误。这里用 charCode 判定,语义完全等价
+ *  (0x00..0x1f 与 DEL 0x7f)。 */
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+  }
+  return false;
+}
+
 // ─── 请求体上限(W2,对齐 logs-server MAX_BODY_BYTES)────────────────────────
 // 64KB → 1MB(2026-08-16 desktop-app 实证:投资经理终审上下文 = 6 份报告 +
 // 修订轮 + 联网搜索结果,真实全链 >64KB 撞 413;1MB 仍挡滥用,文本 JSON 无
@@ -64,11 +76,12 @@ function normalizeBaseUrl(raw) {
 }
 
 /** IP 是否私网/环回/链路本地/保留段(SSRF 黑名单;IPv4-mapped IPv6 按内嵌 IPv4 判定)。 */
-function isPrivateAddress(ip) {
+function isPrivateAddress(rawIp) {
   // R-25:内嵌 IPv4(dotted / hex / mapped / compatible)统一经 ipv4Of 归一,
   // 与 isFakeIpAddress 同一把尺子;下方 IPv6 分支保留(纯 IPv6 隧道路段等)。
-  const v4 = ipv4Of(ip);
-  if (v4 !== null) ip = v4;
+  // 不覆写形参(no-param-reassign):归一后的地址单独命名为 ip,函数体其余部分不变。
+  const v4 = ipv4Of(rawIp);
+  const ip = v4 !== null ? v4 : rawIp;
   if (net.isIPv4(ip)) {
     const p = ip.split('.').map(Number);
     if (p[0] === 0 || p[0] === 10 || p[0] === 127) return true;
@@ -401,6 +414,8 @@ async function doCollect(ticker, opts = {}) {
       f10Text,
       capitalText, // 股本结构文本(万股),浏览器 parseCapitalStructure 解析
       skipDaily: opts.skipDaily === true, // 浏览器据此保留既有日K/lastDataUpdate
+      // 前复权降级原因(§8 登记项 3):undefined = 跳过日K 未碰 bars → 浏览器不动标记
+      qfqReason: collected.qfqReason,
     };
   } finally {
     client.disconnect();
@@ -602,7 +617,7 @@ async function handleWebSearch(req, res, _ddg = ddgSearcher) {
   // q 校验:非空 + ≤200 字符 + 无控制字符。禁空白是错的——分析师自身查询
   // 模板含空格("600036 最新新闻",src/agents.ts _QUERY_TEMPLATES),曾致
   // DDG 回退恒 400(08-16-desktop-app 实证:web/桌面同路径)。
-  if (!q || q.length > 200 || /[\x00-\x1f\x7f]/.test(q)) {
+  if (!q || q.length > 200 || hasControlChar(q)) {
     res.writeHead(400, { 'Content-Type': 'application/json', ...SEC_HEADERS });
     res.end(JSON.stringify({ error: `无效 q 参数:${q}(需非空、≤200 字符、无控制字符)` }));
     return;
@@ -652,7 +667,7 @@ async function handleNewsFeed(req, res, _fetchNews = fetchGoogleNews) {
   }
   const q = url.searchParams.get('q') ?? '';
   const market = url.searchParams.get('market') === 'hk' ? 'hk' : 'us';
-  if (!q || q.length > 200 || /[\x00-\x1f\x7f]/.test(q)) {
+  if (!q || q.length > 200 || hasControlChar(q)) {
     res.writeHead(400, { 'Content-Type': 'application/json', ...SEC_HEADERS });
     res.end(JSON.stringify({ error: `无效 q 参数:${q}(需非空、≤200 字符、无控制字符)` }));
     return;
