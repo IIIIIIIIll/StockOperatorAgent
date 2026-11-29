@@ -1138,5 +1138,41 @@ R2S  35/99 = 35.4%   SCC = {FR4,FR5,FR6,FR8,FR11}   源 FR2/FR9   汇 FR1/FR3
 **四轮裁定、十七个版本、十一条成文判据之后,这张表只剩一处已知不一致。** 它不是“无懈可击的
 设计证明”,而是一张写下了判据、能被别人按判据反驳的表 —— 这是它现在唯一值钱的地方。
 
+### 12.18 `FR8×DP10` 3:0 删除 —— 也证实了我上一个假设是错的
+
+三人一致 **NOT-REAL**,而且三人各自独立地撞上同一件事:**`describeError` 的输出从不进归档。**
+
+| 检查 | 结果 |
+| --- | --- |
+| `AnalysisRun` 有没有 error 字段 | 没有(`src/runHistory.ts:13-27`) |
+| `recordRun` 实际写入什么 | ticker / market / stock_information / final_decision / opinions(`historyController.ts:319-345`) |
+| `describeError` 的四个调用点去了哪里 | `log.*` 与瞬态 `s.historyError`(`:94,:148,:208,:230,:264,:335`) |
+| 都是什么 import | `lastRun.ts:4` / `runHistory.ts:8` / `historyController.ts:14,17` 全是 `import type`;唯一值 import 是 `:30` 的 `describeError` |
+
+所以 §12.17 里我写的「这行文本会落进持久化归档」是**错的**。真正越界的只有
+「错误值 → 一行展示文本」,正是判据里的 `fmtNumber` 形状:FR8 给值,DP10 渲染。
+
+```text
+R2T  34/99 = 34.3%   SCC = {FR4,FR5,FR6,FR8,FR11}   源 FR2/FR9   汇 FR1/FR3
+```
+
+`FR8 = [1,5,7]`。环不变 —— DP10 的 owner 是 `null`,这格从不产生 FR→FR 边。
+
+#### 一票提出的、尚未裁定的异议(不是被驳回)
+
+`parseAnalysisRun`(`src/runHistory.ts:116-133`)硬编码读 `stock_information` / `final_decision`
+这两个字段名 —— 那是 `FinalReport`(`src/events.ts`,DP10)的字段词表。
+**给字段改名会迫使 FR8 改代码**,属于「消费词表」型真依赖。
+另两人只看了 `describeError` 这条路径,没考虑它。所以如果要把这张表用到 100%,
+这是**唯一**还没裁的问题 —— 而且它比 `describeError` 那格难,因为它争的是
+「报告信封的字段名到底归 DP10(事件协议)还是归 FR5(输出契约)」。
+
+#### 生成器与记录的新差异(是预期的,不是错误)
+
+`FR8` 现在生成 `1,5,7,10`、记录 `1,5,7`:生成器把值 import 一律算边,而裁定的意思是
+「这一个值 import 是机制」。这是全部 6 行差异里唯一一行由**本轮裁定主动制造**的。
+它提醒一件事:**生成器给的是上界,记录给的是判断,两者永不相等。**
+
+
 
 

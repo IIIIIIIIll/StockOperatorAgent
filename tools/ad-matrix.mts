@@ -267,6 +267,40 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(十八):`FR8×DP10` 3:0 NOT-REAL —— 全表最后一处已知不一致清掉。34/99 = 34.3%。
+ *
+ *  三人各自独立查出同一件事:`describeError` 的输出**从不进归档**。
+ *   · `AnalysisRun`(`src/runHistory.ts:13-27`)没有 error 字段;
+ *   · `recordRun`(`app/lib/historyController.ts:319-345`)只写 ticker / market /
+ *     stock_information / final_decision / opinions;
+ *   · 四个调用点(`:94,:148,:208,:230,:264,:335`)全部只喂 `log.*` 与瞬态 `s.historyError`。
+ *
+ *  所以 §12.17 里「这行文本会落进持久化归档」是**我写错的**假设 —— 三人否了它。
+ *  真正越界的只有「错误值 → 一行展示文本」,正是判据里的 `fmtNumber` 形状:
+ *  FR8 给值,DP10 渲染。`lastRun.ts:4` / `runHistory.ts:8` / `historyController.ts:14,17`
+ *  全部是 `import type`。DP10 的 owner 为 null,删这格不影响环。
+ *
+ *  **但有一票提出了没被裁的异议,如实记下:** `parseAnalysisRun`(`src/runHistory.ts:116-133`)
+ *  硬编码读 `stock_information` / `final_decision` 这两个字段名 —— 那是 `FinalReport`
+ *  (`src/events.ts`,DP10)的字段词表。给字段改名会迫使 FR8 改代码,属于「消费词表」型真依赖。
+ *  另两人没考虑这条路径,所以它**没被裁定**,不是被驳回。
+ *
+ *  环不变:`FR8 = [1,5,7]` 仍经 `FR8→FR5→FR4→FR6→FR11→FR8` 在核内。 */
+export const MATRIX_2026_11_28_R2T: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8],
+    FR3: [1, 3],
+    FR4: [1, 3, 4, 6, 7],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 5, 7],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
 /** 2026-11-28(十七):裁据定下来,三格 3:0 入表 —— **7 人环缩成 5 人核**。35/99 = 35.4%。
  *
  *  本轮先裁**判据本身**(上一轮 5 格分裂的根),再按判据重投。三名裁定者 2:1 选
