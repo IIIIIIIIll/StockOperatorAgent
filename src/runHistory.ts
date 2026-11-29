@@ -170,6 +170,50 @@ export function parseRunSummaries(value: unknown): RunSummary[] {
   return sortSummaries(out);
 }
 
+// ─── 归档正文信封(2026-11-28,§12.27)────────────────────────────────────
+//
+// 与 meta 信封同形(`{v, data}`),但**版本号独立** —— meta 升版不应该让历史
+// 归档一起失效,反之亦然。两处共用的是规则,不是常量。
+//
+// 归档比 meta 多一个约束:**正文是唯一真值来源**(索引可重建)。所以解码必须
+// 区分 `legacy` 与 `future`:前者能读,后者只能当「不兼容」。二者都不能让整
+// 个归档崩 —— 读器只会拿到 `null`,调用方已有的「幽灵行剔除」逻辑接管。
+
+export const ARCHIVE_SCHEMA_VERSION = 1;
+
+/** 写入端:正文记录 → 信封对象(IDB 直接存对象;fs 后端再 JSON.stringify)。
+ *  信封顶层冗余一个 `id`:IDB 的 objectStore 用 `keyPath: 'id'` 定键,没有它会
+ *  直接 DataError。多这个字段不参与解码(`${decodeArchiveValue` 只看 v/data)。 */
+export const encodeArchiveRun = (run: AnalysisRun): { id: string; v: number; data: unknown } => ({
+  id: run.id,
+  v: ARCHIVE_SCHEMA_VERSION,
+  data: run,
+});
+
+/** 解码结果:`value` 存在 = 可以交给 `parseAnalysisRun` 继续校形。
+ *  `version` 仅在 `future` 时有意义(诊断/迁移用)。 */
+export type ArchivePayload =
+  | { kind: 'ok'; value: unknown; version: number }
+  | { kind: 'legacy'; value: unknown }
+  | { kind: 'future'; version: number }
+  | { kind: 'corrupt' };
+
+/** 已解析的归档值 → 负载。非对象、带 `v` 但形状不对 → corrupt。
+ *  无 `v` → legacy(2026-11-28 前写入的裸记录;存量不需迁移脚本)。 */
+export function decodeArchiveValue(parsed: unknown): ArchivePayload {
+  if (!isObject(parsed)) return { kind: 'corrupt' };
+  if (!('v' in parsed)) return { kind: 'legacy', value: parsed };
+  if (typeof parsed.v !== 'number' || !('data' in parsed)) return { kind: 'corrupt' };
+  if (parsed.v > ARCHIVE_SCHEMA_VERSION) return { kind: 'future', version: parsed.v };
+  return { kind: 'ok', value: parsed.data, version: parsed.v };
+}
+
+/** 便捷封装:能读 → 记录值,否则 null。读不懂与坏数据在**读**这一侧同义。 */
+export function archiveRecordOf(parsed: unknown): unknown | null {
+  const p = decodeArchiveValue(parsed);
+  return p.kind === 'ok' || p.kind === 'legacy' ? p.value : null;
+}
+
 /** 时间倒序(同刻按 id 倒序,保证稳定)。ISO 字符串可直接字典序比较。 */
 export function sortSummaries(list: readonly RunSummary[]): RunSummary[] {
   return [...list].sort((a, b) => {

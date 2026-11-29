@@ -319,3 +319,57 @@ describe('RunArchive · 文件后端(RN 形状)', () => {
     expect((await reopened.list()).map((s) => s.id)).toEqual(['ok']);
   });
 });
+
+describe('RunArchive · 正文信封(2026-11-28 §12.27)', () => {
+  it('put 写出的正文是 {id,v,data};load 照常返回记录', async () => {
+    const { dir, archive } = await makeArchive();
+    await archive.put(run({ id: 'r1' }));
+    const raw = JSON.parse(await readFile(path.join(dir, 'r1.json'), 'utf8'));
+    expect(raw.v).toBe(1);
+    expect(raw.id).toBe('r1');
+    expect(raw.data.id).toBe('r1');
+    expect((await archive.load('r1'))?.ticker).toBe('600036');
+  });
+
+  it('旧版裸正文(无 v)继续可读 —— 存量不需要迁移脚本', async () => {
+    const { dir } = await makeArchive();
+    // 模拟 2026-11-28 前写入的正文:没有信封
+    await writeFile(path.join(dir, 'legacy.json'), JSON.stringify(run({ id: 'legacy' })), 'utf8');
+    await writeFile(
+      path.join(dir, 'index.json'),
+      JSON.stringify([
+        { id: 'legacy', at: '2026-11-04T00:00:00.000Z', mode: 'real', ticker: '600036', market: 'cn', decisionPreview: 'x' },
+      ]),
+      'utf8',
+    );
+
+    const reopened = createFileRunArchive(async () => nodeRunFs(dir));
+    const loaded = await reopened.load('legacy');
+    expect(loaded?.id).toBe('legacy');
+    expect(loaded?.opinions[0]?.content).toBe('稳健');
+  });
+
+  it('v 高于本端 → load 返回 null 且该行被剪掉(不猜新形状)', async () => {
+    const { dir, archive } = await makeArchive();
+    await archive.put(run({ id: 'ok' }));
+    await writeFile(
+      path.join(dir, 'future.json'),
+      JSON.stringify({ id: 'future', v: 99, data: run({ id: 'future' }) }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(dir, 'index.json'),
+      JSON.stringify([
+        { id: 'ok', at: '2026-11-04T00:00:00.000Z', mode: 'real', ticker: '600036', market: 'cn', decisionPreview: 'x' },
+        { id: 'future', at: '2026-11-05T00:00:00.000Z', mode: 'real', ticker: '600036', market: 'cn', decisionPreview: 'x' },
+      ]),
+      'utf8',
+    );
+
+    const reopened = createFileRunArchive(async () => nodeRunFs(dir));
+    expect((await reopened.list()).map((s) => s.id)).toContain('future');
+    expect(await reopened.load('future')).toBeNull();
+    // 幽灵行剪掉后不再反复撞;正文文件保留(旧客户端可能还能读)
+    expect((await reopened.list()).map((s) => s.id)).toEqual(['ok']);
+  });
+});

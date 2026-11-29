@@ -1547,6 +1547,53 @@ DP7 原串搬运、DP3 解析。这一轮把 11 个 meta 键逐个数了一遍(�
 - **升级流程未自动化**:提升 `META_SCHEMA_VERSION` 时需自己写一次迁移(读 `legacy` 旧值 →
   重新 `encodeMeta`)。现在 DP7 是唯一该动的地方。
 
+### 12.27 归档正文信封 —— 与 meta 同形、版本号独立
+
+归档最后一块裸存。形状与 12.26 一致(`{v, data}`),但用的是**自己的版本号**
+`ARCHIVE_SCHEMA_VERSION`,不是 `META_SCHEMA_VERSION` —— 两处共享的是规则,不是常量:
+meta 升版不应该让历史归档一起失效。
+
+````text
+写: encodeArchiveRun(run) → { id, v:1, data: run }
+读: decodeArchiveValue(parsed) → ok | legacy(无 v) | future(v>1) | corrupt
+````
+
+#### 一个实现时撞出来的真问题
+
+第一版信封是 `{v, data}`,IDB 后端当场 `DataError` —— `IDB_RUNS` 的 objectStore 用
+`keyPath: 'id'` 定键,信封顶层没有 `id` 就没有主键。所以信封**冗余一个顶层 `id`**;
+解码只看 `v`/`data`,多这个字段不影响任何判断。
+
+这不是美观问题:去掉 `id` 后 `put` 直接崩,而 fs 后端不会暴露它(两条后端各写各的)。
+单后端测试跑不出这个 bug —— 并存的两个后端才是它的吐真剂。
+
+#### 四条读取路径收到一个口子
+
+fs 后端有 load / 索引重建 / 汇总三条读正文的路径,IDB 一条。各自 `parseAnalysisRun(...)`
+很容易有一条忘了拆信封,而“恰好被新版本写过的那几条”就会随机消失。现在全部走
+`parseArchiveBody(parsed) = parseAnalysisRun(archiveRecordOf(parsed))`。
+
+`future` 与 `corrupt` 在**读**这一侧同义(都交 `null`),于是已有的幽灵行剔除逻辑
+直接接管:fs 的 `load` 会把这一行从索引剪掉、正文文件保留(旧客户端可能还能读)。
+这比新加一条降级分支便宜,且行为一致。
+
+#### 验收
+
+- `test/run-history.test.ts` +4 例:信封成形(带 `id`)、`ok/legacy/future` 三态、
+  五种 corrupt、`archiveRecordOf` 的 null 语义。
+- `test/run-archive.test.ts` +3 例(fs 后端,真实文件):写出的正文是 `{id,v,data}`;
+  **旧版裸正文仍可读**;`v:99` → `load` null 且该行被剪。
+- `vitest run` **1256 passed**(98 文件,1 skipped);`npm run typecheck` 双 tsconfig 通过;
+  `ad-matrix-gen` 与 HEAD 逐行相同(`runHistory` / `runArchive` 本来就在 DP7)。
+
+#### 故意没做的
+
+- **摘要索引不包**。fs 的 `index.json` 与 IDB 的 summaries store 都是**派生数据**
+  (正文才是真值来源,已有重建逻辑)。给派生数据包信封只多一条能坏的链。
+- **`soa:last-run` 不包**。它是“当前那次运行”的活缓存,每次运行重写、无 id、
+  已有一条一次性的迁移路径把它补成历史。把它改成信封只是换一种冗余 —— 真该做的
+  是让它彻底叠入归档,那是另一个决定。
+
 
 
 

@@ -15,6 +15,8 @@ import {
   type IdbTransactionLike,
 } from '../../src/idbUtil.ts';
 import {
+  archiveRecordOf,
+  encodeArchiveRun,
   parseAnalysisRun,
   parseRunSummaries,
   sortSummaries,
@@ -22,6 +24,14 @@ import {
   type AnalysisRun,
   type RunSummary,
 } from '../../src/runHistory.ts';
+
+/** 归档正文的唯一读取口:已解析 JSON → 信封(若有)→ 形状校验。
+ *  2026-11-28:索引与正文两个后端、四条读取路径(load / 重建 / 汇总)都走这里,
+ *  免得某一条忘了拆信封 —— 那会让历史“随机”丢几条,而恰好是被新版本写过的那几条。 */
+function parseArchiveBody(parsed: unknown): AnalysisRun | null {
+  const record = archiveRecordOf(parsed);
+  return record === null ? null : parseAnalysisRun(record);
+}
 
 /** 历史归档读写面(全部异步:冷路径,只在面板/详情打开时发生)。 */
 export interface RunArchive {
@@ -118,13 +128,14 @@ export function createIdbRunArchive(
       const tx = conn.transaction(IDB_RUNS, 'readonly');
       const row = await requestResult(tx.objectStore(IDB_RUNS).get(id));
       await txDone(tx);
-      return parseAnalysisRun(row);
+      // 信封在本层拆(IDB 存对象,不经过 JSON 文本)
+      return parseArchiveBody(row);
     },
     async put(run) {
       assertSafeId(run.id);
       const conn = await db();
       const tx = conn.transaction([IDB_RUNS, IDB_SUMMARIES], 'readwrite');
-      tx.objectStore(IDB_RUNS).put({ ...run });
+      tx.objectStore(IDB_RUNS).put(encodeArchiveRun(run));
       tx.objectStore(IDB_SUMMARIES).put(toSummary(run));
       await txDone(tx);
     },
@@ -280,7 +291,7 @@ export function createFileRunArchive(getFs: () => Promise<RunFsAdapter> = create
       try {
         const raw = await fs.read(name);
         if (raw === null) continue;
-        const run = parseAnalysisRun(JSON.parse(raw));
+        const run = parseArchiveBody(JSON.parse(raw));
         if (run) rebuilt.push(toSummary(run));
       } catch (err) {
         logError(`历史正文损坏,跳过 ${name}:${err instanceof Error ? err.message : String(err)}`);
@@ -344,7 +355,7 @@ export function createFileRunArchive(getFs: () => Promise<RunFsAdapter> = create
         ? null
         : (() => {
             try {
-              return parseAnalysisRun(JSON.parse(text));
+              return parseArchiveBody(JSON.parse(text));
             } catch {
               return null;
             }
@@ -368,7 +379,7 @@ export function createFileRunArchive(getFs: () => Promise<RunFsAdapter> = create
         await ensureLoaded();
         const fs = await getFs();
         try {
-          await fs.write(`${run.id}.json`, JSON.stringify(run));
+          await fs.write(`${run.id}.json`, JSON.stringify(encodeArchiveRun(run)));
         } catch (err) {
           await sweepTmp(fs);
           throw err;

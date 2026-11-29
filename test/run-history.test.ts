@@ -2,7 +2,11 @@
 // 时间一律用本地 Date 构造再 toISOString,分组结果与设备时区无关(实现按本地日)。
 import { describe, expect, it } from 'vitest';
 import {
+  archiveRecordOf,
+  ARCHIVE_SCHEMA_VERSION,
   decisionPreview,
+  decodeArchiveValue,
+  encodeArchiveRun,
   formatRunClock,
   formatRunTime,
   groupRunsByDay,
@@ -248,5 +252,51 @@ describe('groupRunsByDay', () => {
       now,
     );
     expect(groups.map((g) => g.key)).toEqual(['2026-11-03', '2026-11-02', '2026-11-01']);
+  });
+});
+
+describe('归档正文信封(§12.27)', () => {
+  const runRecord = (over: Partial<AnalysisRun> = {}): AnalysisRun => ({
+    id: 'r1',
+    at: '2026-11-04T01:30:00.000Z',
+    mode: 'real',
+    ticker: '600036',
+    market: 'cn',
+    stock_information: 'x',
+    final_decision: 'y',
+    opinions: [{ key: 'k', tabTitle: 't', content: 'c' }],
+    ...over,
+  });
+
+  it('encode:信封带 id(供 IDB keyPath)+ v + data', () => {
+    const env = encodeArchiveRun(runRecord());
+    expect(env).toEqual({ id: 'r1', v: ARCHIVE_SCHEMA_VERSION, data: runRecord() });
+  });
+
+  it('decode:信封 → ok;无 v → legacy;v>本端 → future', () => {
+    expect(decodeArchiveValue(encodeArchiveRun(runRecord()))).toEqual({
+      kind: 'ok',
+      value: runRecord(),
+      version: ARCHIVE_SCHEMA_VERSION,
+    });
+    expect(decodeArchiveValue(runRecord())).toEqual({ kind: 'legacy', value: runRecord() });
+    expect(decodeArchiveValue({ v: 99, data: runRecord() })).toEqual({ kind: 'future', version: 99 });
+  });
+
+  it.each([
+    ['非对象', 'str'],
+    ['数组', []],
+    ['null', null],
+    ['有 v 没 data', { v: 1 }],
+    ['v 非数字', { v: '1', data: {} }],
+  ])('%s → corrupt', (_label, parsed) => {
+    expect(decodeArchiveValue(parsed)).toEqual({ kind: 'corrupt' });
+  });
+
+  it('archiveRecordOf:能读 → 记录;读不懂 → null', () => {
+    expect(archiveRecordOf(encodeArchiveRun(runRecord()))).toEqual(runRecord());
+    expect(archiveRecordOf(runRecord())).toEqual(runRecord());
+    expect(archiveRecordOf({ v: 99, data: runRecord() })).toBeNull();
+    expect(archiveRecordOf('nope')).toBeNull();
   });
 });
