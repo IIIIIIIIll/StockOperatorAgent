@@ -25,35 +25,40 @@ score(FR) = Σ 入边权重 / Σ 破坏成本
 
 入边 = 别的 FR 依赖它 DP 的格子;成本 = 把这个格子砍掉要付的工。
 
-## 2. 先修正:表本身有 6 处已知偏差
+## 2. 已在同一天修掉的表缺陷(step 0 已执行)
 
-### 2.1 三个格子错了(导入图实测,不是判断)
+### 2.1 我先前误报的三个“错格”—— 已自证不是错
 
-| 问题 | 证据 | 后果 |
+导入图确实数出三条跨 DP 值 import,但按 §12.16 的判据它们都是 NOT-REAL:
+
+| 边 | 代码 | 为什么不是格 |
 | --- | --- | --- |
-| `FR3×DP2` **删过头** | `composeYahooOverview/Profile/Reports.ts` → `yahoo/quoteSummary.ts` 三条值 import | §12.16 删它用的是「可空 volume」= DP7 的边,而真正的边是 Yahoo 载荷解析 |
-| `FR2×DP6` **漏记** | `src/news/googleNews.ts:14` → `webSearch.ts` 的 `decodeEntities` | 采集层反向依赖证据层 |
-| `FR9×DP6` **漏记** | `app/hooks/useAnalysis.ts:16` → `billionsClient.ts` 的 `BillionsClient` | 展示层直接造工具客户端 |
+| `composeYahoo* → quoteSummary` | 3 条值 import | `rawNum/rec/str` 是载荷解析工具(机制) |
+| `googleNews → webSearch.decodeEntities` | 1 条 | 零策略文本工具 |
+| `useAnalysis → BillionsClient` / `selectCollector` | 2 条 | 造好后注入 = 装配接线 |
 
-**同一个根因**:`composeYahoo*.ts` 被判进 DP3,只因为 `ad-matrix-gen.mts` 里 DP3 的正则排在 DP2 前面。
-它是 Yahoo 载荷解析 = 采集代码。若改判 DP2:FR3 行不变(种子不 import 它),
-但 **`FR4×DP2` 会从 NOT-REAL 变 REAL**(`pipeline.ts:13` 直接 import 它)。
-换一次正则顺序,三个格子一起动 —— 这条必须在排序前定下来。
+它们已进 `ADJUDICATED_ABSENT`(`tools/ad-matrix.mts`),并由新测试逐条核对。
+**把“有 import”当成“有格子”是我这一轮的错,不是表的错。**
 
-### 2.2 三行的「实现面」小于种子表,行天生偏窄
+### 2.2 真错的是三件工具层面的东西
 
-| DP | DP 正则覆盖 | `SEEDS` 覆盖 | 被漏掉的边 |
-| --- | --- | --- | --- |
-| DP6 | 8 个模块 | 4 个 | `toolLoop.ts:10` 真的 import `safeProgress`,所以 §12.15 那句「四个种子对 progress 零引用」**是假的** |
-| DP7 | 11 个模块 | 4 个 | `store-file.ts:14` / `store-idb.ts:8` → `dailyBars.ts`(DP3),计入则 FR8 行变 `[1,3,5,7]` |
-| DP11 | 6 个模块 | 3 个 | 生成器等于记录,只因为排除了 `runner.ts` / `capabilities.ts` |
+1. **种子只覆盖 DP 的一部分**:`SEEDS.FR6` 4/8、`FR8` 4/11、`FR11` 3/6。
+   于是“生成器与记录一致”是人为排除出来的。**已改成种子 = 所属 DP 全集 + 显式 OVERLAY**,
+   并由 `test/ad-matrix.test.ts` 断言两者相等。
+2. **生成器把 `import type` 算成边**,而判据明确排除类型导入。**已改成只认值 import**。
+3. **DP 分类靠正则顺序**(`composeYahoo*` 因 DP3 规则排在前面而归 DP3)。
+   **已改成显式 `DP_OVERRIDES`**,并断言“多命中的必须登记”。
 
-**这三条不是小瑕疵**:生成器只走种子,种子少一半,行就少一半。当前 FR8/FR11 与生成器“一致”是人为排除出来的。
+### 2.3 两格因此在 `R2U` 入表(34 → 36)
 
-### 2.3 因此
+| 格 | 证据 | 判据 |
+| --- | --- | --- |
+| `FR8×DP3` | `store-file.ts:14` / `store-idb.ts:8` → `dailyBars.ts` 的 `mergeDailyBars`/`unionDailyBars` | 合并去重口径是 DP3 的派生决策 |
+| `FR2×DP11` | 3 个采集模块 → `env.ts` 的 `envValue` | **§12.13 删错了**:那句只查了 `switches.ts`,没查 `env.ts` |
 
-排序本身**不依赖**上面这些修正(它用的是已被逐个代码核实过的格子),但「核有多大」「密度多少」依赖。
-修正后重跑生成器,再复核第 4 节的删格效果。
+`R2U` = **36/99**,核仍是 `{FR4,FR5,FR6,FR8,FR11}`。FR2 新增的是出边(`FR2→FR11` 单向),所以仍是源。
+排序不受影响:两格都不是核成员的入边。
+
 
 ## 3. 排序表
 

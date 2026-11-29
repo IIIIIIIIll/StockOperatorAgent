@@ -267,6 +267,53 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(十九):补两格 —— `FR8×DP3` 与 `FR2×DP11`。36/99 = 36.4%。
+ *
+ *  `FR8×DP3`:FR8 的存储层(`store-file.ts:14` / `store-idb.ts:8`)import 了
+ *  `src/dailyBars.ts` 的 `mergeDailyBars` / `unionDailyBars` —— 合并/去重口径是 DP3 的派生决策。
+ *  旧种子只列了 DP7 的 4/11 个模块,这四条边对矩阵**根本不可见**。
+ *
+ *  `FR2×DP11`:**之前删错了。** §12.13 把「采集不读开关」当成了「采集不读配置」,
+ *  但 `env.ts` 也是 DP11:三个采集模块 import 它的 `envValue`
+ *  (`eastmoney/f10Client.ts` / `eastmoney/klineClient.ts` / `tdx/deviceCollect.ts`)。
+ *  env 键名与默认值就是 DP11 的词汇表 —— 这是消费词表,不是接线。
+ *  这是「证据句比判决更容易错」的又一例:那句只查了 `switches.ts`。
+ *
+ *  环不变:FR2→FR11 是单向(`FR11×DP2` 仍为接线,不进表),所以 FR2 仍是源。 */
+export const MATRIX_2026_11_28_R2U: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [1, 3],
+    FR4: [1, 3, 4, 6, 7],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 3, 5, 7],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
+/** 代码里**有值 import**、但裁定为 NOT-REAL 的格子。
+ *
+ *  这张表的存在理由:`test/ad-matrix.test.ts` 会把「全树值 import 的 DP 对」与
+ *  「记录 + 这张表」对一遍。于是**任何新出现的跳 DP 依赖都会红**,除非它被显式裁定。
+ *  每一条都必须写清楚“为什么不成立”,否则下一个人会把它当成漏记重加回去。 */
+export const ADJUDICATED_ABSENT: Record<string, string> = {
+  'FR3×DP2': 'composeYahoo* → quoteSummary 的 rawNum/rec/str 是载荷解析工具(机制),不是 DP2 的决策(§12.16 三人改判)',
+  'FR6×DP2': '仅 yahooClient.fetchWithTimeout 一个无策略 wrapper;实证据句「零 import」已在 §12.15 更正',
+  'FR9×DP2': 'useAnalysis 选好 collector 再注入 —— 调用方接线(§12.13 排除条款)',
+  'FR11×DP2': '设置不读采集;反向也是多记(§12.13,3:0)',
+  'FR2×DP6': 'googleNews → webSearch.decodeEntities 是零策略文本工具,与 LEAVES 同类',
+  'FR9×DP6': 'useAnalysis 造 BillionsClient 再注入 —— 装配接线',
+  'FR3×DP9': 'fmtDate/fmtNumber 只是渲染调用(位数由调用方给),同 `FR4×DP9` 的口径',
+  'FR4×DP9': '§12.17:两轮 6 票里 5 票 NOT-REAL;分歧仅在「部分归属」',
+  'FR6×DP10': '**旧证据是假的**(§12.15 写「四个种子对 progress 零引用」,而 toolLoop.ts:10 值 import safeProgress)。判决仍成立:进度上报是注入的下沉口,DP10 是机制且无 owner',
+  'FR8×DP10': '§12.18 3:0:describeError 的输出从不进归档,只喂 log 与瞬态 historyError',
+  'FR11×DP10': '§12.14:runner.ts 是装配根;真正的配置面(settings/settingsStore/capabilities/switches/env)对 DP10 零 import',
+};
+
 /** 2026-11-28(十八):`FR8×DP10` 3:0 NOT-REAL —— 全表最后一处已知不一致清掉。34/99 = 34.3%。
  *
  *  三人各自独立查出同一件事:`describeError` 的输出**从不进归档**。

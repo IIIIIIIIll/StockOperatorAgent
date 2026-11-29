@@ -9,6 +9,7 @@ import type { RunArchive } from '../app/lib/runArchive.ts';
 import { RunHistoryController, type HistoryDeps, type HistoryState } from '../app/lib/historyController.ts';
 import { createMemoryRunArchive } from './fixtures/memoryRunArchive.ts';
 import type { AnalysisRun } from '../src/runHistory.ts';
+import { enabledRoles } from '../src/committee.ts';
 
 function makeRun(over: Partial<AnalysisRun> = {}): AnalysisRun {
   return {
@@ -241,5 +242,48 @@ describe('RunHistoryController.refreshHistory / deleteRuns', () => {
     await ctl.deleteRuns(['run-1']);
     expect(deps.state.viewingRun).toBeNull();
     expect(deps.state.finalDecision).toBe('LIVE_DECISION');
+  });
+});
+
+// ─── 归档回放与角色注册表的耦合(FR8×DP5)──────────────────────────────────────
+//
+// 回放一条历史时,statuses 不是从归档里读出来的,而是拿归档里的 opinion.key
+// 去**当前**角色注册表里查 `stateKey`,再写出 nodeName/reviseNodeName。
+// 也就是:改 DP5 的注册表 → 旧归档的状态芯片整条消失。
+//
+// 这条耦合此前只写在矩阵里(§12.17 保留 2:1),没有任何测试。下面两条把它变成断言:
+//   1. 已知 stateKey → 对应角色节点被标 done(耦合真实且今天是对的)
+//   2. 未知 stateKey → **静默丢弃**、不抛错(这就是 ranking §5 第 2 步提到的
+//      “roleSpecs 要求抛、historyController 静默 continue”的不一致;先钉住现状,
+//      改成快照回放时这两条会一起红,那正是预期的迁移信号)。
+describe('归档回放 × 角色注册表(FR8×DP5)', () => {
+  it('已注册的 stateKey → 对应角色节点被标 done', async () => {
+    const role = enabledRoles().find((r) => r.kind !== 'manager' && r.stateKey);
+    const stateKey = role?.stateKey;
+    expect(role && stateKey, '注册表为空或没有带 stateKey 的角色').toBeTruthy();
+    if (!role || !stateKey) return;
+
+    const deps = makeDeps({
+      runArchive: createMemoryRunArchive([
+        makeRun({ opinions: [{ key: stateKey, tabTitle: 'T', content: 'C' }] }),
+      ]),
+    });
+    const ctl = new RunHistoryController(deps);
+    await ctl.openRun('run-1');
+
+    expect(deps.state.statuses[role.nodeName]).toBe('done');
+    if (role.reviseNodeName) expect(deps.state.statuses[role.reviseNodeName]).toBe('done');
+  });
+
+  it('未注册的 stateKey → 静默丢弃(现状;改成快照回放后这条件应改写)', async () => {
+    const deps = makeDeps({
+      runArchive: createMemoryRunArchive([
+        makeRun({ final_decision: '', opinions: [{ key: 'no_such_role', tabTitle: 'T', content: 'C' }] }),
+      ]),
+    });
+    const ctl = new RunHistoryController(deps);
+    await ctl.openRun('run-1');
+
+    expect(deps.state.statuses).toEqual({});
   });
 });

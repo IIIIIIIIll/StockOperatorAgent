@@ -14,12 +14,25 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MATRIX_2026_11_28_R2T, type DesignMatrix } from './ad-matrix.mts';
+import { MATRIX_2026_11_28_R2U, type DesignMatrix } from './ad-matrix.mts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** DP → 模块判定(顺序有意义:先匹配先得,所以 DP3 的 composeYahoo 要排在 DP2 之前)。 */
+/** 显式覆盖:一条路径命中多个 DP 正则时以这里为准。
+ *
+ *  2026-11-28:此前靠「DP3 的 composeYahoo 正则排在 DP2 前面」实现先匹配先得 ——
+ *  审计证明这是**顺序依赖的分类**:换一行正则就会让 `FR3×DP2` / `FR4×DP2` 一起变。
+ *  现在改为显式表,并由 `test/ad-matrix.test.ts` 断言「任何文件不得命中两个正则」。 */
+const DP_OVERRIDES: Record<string, number> = {
+  'src/yahoo/composeYahooOverview.ts': 3,
+  'src/yahoo/composeYahooProfile.ts': 3,
+  'src/yahoo/composeYahooReports.ts': 3,
+};
+
+/** DP → 模块判定(顺序不再影响结果:同多匹配的必须进 `DP_OVERRIDES`)。 */
 const DP_MODULES: Array<readonly [number, RegExp]> = [
+  // 这三条路径同时被 DP3 与 DP2 正则命中 —— 这是**事实**,不是脏数据。
+  // `DP_OVERRIDES` 给出裁决;`test/ad-matrix.test.ts` 断言“多匹配必登记”。
   [3, /^src\/yahoo\/composeYahoo\w*\.ts$/],
   [2, /^src\/(tdx|yahoo|eastmoney|news)\/.+\.ts$/],
   // `prefetch.ts` 不在这里:§12.11 已把它判进 DP6(证据预抓,给信息面分析师用,全程不写 store)。
@@ -53,30 +66,108 @@ const LEAVES: RegExp[] = [
   /^src\/timeout\.ts$/,
 ];
 
-/** FR → 实现面种子模块(这条需求**本身**由哪些模块实现)。 */
+/** FR → 实现面种子模块。
+ *
+ *  **2026-11-28 修正:种子 = 这条 FR 所属 DP 的完整模块集**,不再手挑子集。
+ *  代价与收益:手挑版让 `SEEDS.FR6` 只覆盖 DP6 的 4/8、`SEEDS.FR8` 4/11、`SEEDS.FR11` 3/6,
+ *  于是「生成器与记录一致」变成人为排除的结果(审计 2026-11-28 §2.2)。
+ *  改成全集后,生成器给的是**上界**(这条 FR 的实现面到底 import 了什么),
+ *  记录给的是**判断**(哪些算决策依赖)—— 两者永远不相等,但差异从此可解释。
+ *
+ *  `OVERLAY` 是唯一的例外通道:模块实现了某条 FR,但家安在别的 DP 里。
+ *  每一条都必须写理由,并由 `test/ad-matrix.test.ts` 断言并集等于声明值。 */
 export const SEEDS: Record<string, string[]> = {
-  FR1: ['app/lib/startGuards.ts'],
-  FR2: ['src/collector.ts', 'src/webCollect.ts', 'src/applyCollected.ts'],
-  FR3: ['src/indicators.ts', 'src/overview.ts', 'src/reports.ts', 'src/stockNumbers.ts', 'src/adjust.ts'],
+  FR1: ['src/market.ts', 'app/lib/startGuards.ts'],
+  FR2: [
+    'src/applyCollected.ts', 'src/collector.ts', 'src/eastmoney/f10Client.ts', 'src/eastmoney/klineClient.ts',
+    'src/news/googleNews.ts', 'src/tdx/deviceCollect.ts', 'src/tdx/f10Client.ts', 'src/tdx/quoteClient.ts',
+    'src/tdx/xdxr.ts', 'src/webCollect.ts', 'src/yahoo/applyYahooCollectedToStore.ts',
+    'src/yahoo/deviceYahooCollect.ts', 'src/yahoo/quoteSummary.ts', 'src/yahoo/webYahooCollect.ts',
+    'src/yahoo/yahooClient.ts', 'app/lib/collectorSelection.ts',
+  ],
+  FR3: [
+    'src/adjust.ts', 'src/billionsFormat.ts', 'src/chartData.ts', 'src/dailyBars.ts', 'src/f10.ts',
+    'src/indicators.ts', 'src/overview.ts', 'src/periods.ts', 'src/reports.ts', 'src/stockNumbers.ts',
+    'src/yahoo/composeYahooOverview.ts', 'src/yahoo/composeYahooProfile.ts', 'src/yahoo/composeYahooReports.ts',
+  ],
   FR4: ['src/pipeline.ts', 'src/stockInputs.ts', 'src/prompt.ts'],
   FR5: ['src/committee.ts', 'src/roleSpecs.ts', 'src/agents.ts'],
-  FR6: ['src/webSearch.ts', 'src/billionsTools.ts', 'src/mcp.ts', 'src/prefetch.ts'],
-  FR8: ['src/lastRun.ts', 'src/runHistory.ts', 'app/lib/runArchive.ts', 'app/lib/historyController.ts'],
-  FR9: [
-    'app/screens/DataScreen.tsx', 'app/screens/LevelsScreen.tsx', 'app/screens/HistoryPanel.tsx',
-    'app/screens/SettingsPanel.tsx', 'app/components/IndicatorChart.tsx', 'app/components/ReportContent.tsx',
+  FR6: [
+    'src/billionsClient.ts', 'src/billionsTools.ts', 'src/llm.ts', 'src/mcp.ts',
+    'src/prefetch.ts', 'src/retry.ts', 'src/toolLoop.ts', 'src/webSearch.ts',
   ],
-  FR11: ['app/lib/settings.ts', 'app/lib/settingsStore.ts', 'src/switches.ts'],
+  FR8: [
+    'src/lastRun.ts', 'src/metaKeys.ts', 'src/runHistory.ts', 'src/store-file.ts', 'src/store-idb.ts',
+    'src/store-memory.ts', 'src/store-node.ts', 'src/store.ts', 'src/storeOps.ts',
+    'app/lib/desktopBridge.ts', 'app/lib/runArchive.ts',
+  ],
+  FR9: [
+    'src/chartLayout.ts', 'src/format.ts', 'src/levels.ts', 'app/App.tsx',
+    'app/components/ErrorBoundary.tsx', 'app/components/FinancialTrendChart.tsx',
+    'app/components/IndicatorChart.tsx', 'app/components/MarkdownText.tsx',
+    'app/components/ReportContent.tsx', 'app/hooks/useAnalysis.ts', 'app/hooks/useChartWebView.ts',
+    'app/hooks/useDrawer.ts', 'app/hooks/useThrottledText.ts', 'app/screens/DataScreen.tsx',
+    'app/screens/HistoryPanel.tsx', 'app/screens/LevelsScreen.tsx', 'app/screens/SettingsPanel.tsx',
+  ],
+  FR11: [
+    'src/env.ts', 'src/switches.ts', 'app/lib/capabilities.ts',
+    'app/lib/runner.ts', 'app/lib/settings.ts', 'app/lib/settingsStore.ts',
+  ],
 };
+
+/** FR → 不在自己 DP 里、但实现了这条 FR 的模块(必须写理由)。 */
+export const OVERLAY: Record<string, Array<{ path: string; why: string }>> = {
+  FR8: [
+    // 历史域的控制器:实现 FR8.2 的列表/打开/删除/清空/迁移,但家安在 DP10(编排)。
+    // §12.17(2:1)确认它属于 FR8 的实现面;模块归属与需求归属是两个轴。
+    { path: 'app/lib/historyController.ts', why: '§12.17:历史域控制器,DP10 只是文件归处' },
+  ],
+};
+
+/** 某路径命中的**所有** DP 正则(忽略覆盖表)—— 供测试断言“不存在既多匹配又没登记的路径”。 */
+export function dpMatches(relPath: string): number[] {
+  const out = new Set<number>();
+  for (const [dp, re] of DP_MODULES) if (re.test(relPath)) out.add(dp);
+  return [...out].sort((a, b) => a - b);
+}
+
+/** 该路径是否在显式覆盖表里。 */
+export function hasDpOverride(relPath: string): boolean {
+  return DP_OVERRIDES[relPath] !== undefined;
+}
+
+/** 所有被显式覆盖的路径。 */
+export function dpOverridePaths(): string[] {
+  return Object.keys(DP_OVERRIDES).sort();
+}
 
 /** 模块路径(仓库相对、正斜杠)→ DP;叶子/未知 → null。 */
 export function dpOf(relPath: string): number | null {
+  const over = DP_OVERRIDES[relPath];
+  if (over !== undefined) return over;
   if (LEAVES.some((re) => re.test(relPath))) return null;
   for (const [dp, re] of DP_MODULES) if (re.test(relPath)) return dp;
   return null;
 }
 
-/** 抽取一个文件里的 import/require 说明符(相对路径,不含 node_modules)。 */
+/** 某条 FR 的完整实现面 = 它所属 DP 的全部模块 + OVERLAY。
+ *  测试用它断言 SEEDS 不是手挑的子集。 */
+export function faceOf(fr: string, dpOwner: number | null, allFiles: string[]): string[] {
+  const own = dpOwner === null ? [] : allFiles.filter((f) => dpOf(f) === dpOwner);
+  const over = (OVERLAY[fr] ?? []).map((o) => o.path);
+  return [...new Set([...own, ...over])].sort();
+}
+
+/** 所有命中某条非叶子正则的模块(供测试枚举)。 */
+export function modulesOfDp(dp: number, allFiles: string[]): string[] {
+  return allFiles.filter((f) => dpOf(f) === dp).sort();
+}
+
+/** 抽取一个文件里的**值 import**说明符(相对路径,不含 node_modules)。
+ *
+ *  2026-11-28:`import type` 不再计入 —— 判据(§12.16)明确把类型导入排除在外,
+ *  而旧版把两者混在一起,于是每一行都自带几条永远不会成真的“候选格”。
+ *  现在行 = 值依赖的上界,与 `test/ad-matrix.test.ts` 的普查同一口径。 */
 function importSpecifiers(absPath: string): string[] {
   let src = '';
   try {
@@ -85,9 +176,15 @@ function importSpecifiers(absPath: string): string[] {
     return [];
   }
   const out = new Set<string>();
-  for (const m of src.matchAll(/(?:from\s*|require\(\s*|import\(\s*)['"]([^'"]+)['"]/g)) {
-    const spec = m[1];
+  for (const m of src.matchAll(/^import\s+([\s\S]*?)\s*from\s*['"]([^'"]+)['"]/gm)) {
+    if (/^type\s/.test(m[1])) continue; // 纯类型导入:不是决策依赖
+    const spec = m[2];
     if (!spec.startsWith('.')) continue; // 包依赖不算(它们不在任何 DP 里)
+    out.add(spec);
+  }
+  for (const m of src.matchAll(/(?:require\(\s*|import\(\s*)['"]([^'"]+)['"]/g)) {
+    const spec = m[1];
+    if (!spec.startsWith('.')) continue;
     out.add(spec);
   }
   return [...out];
@@ -107,10 +204,11 @@ function resolveSpecifier(fromAbs: string, spec: string): string | null {
   return null;
 }
 
-/** 生成矩阵:行 = 种子的直接 import 落到哪些 DP。 */
+/** 生成矩阵:行 = 实现面(种子 ∪ OVERLAY)的值 import 落到哪些 DP。 */
 export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignMatrix {
   const rows: Record<string, number[]> = {};
-  for (const [fr, seedFiles] of Object.entries(seeds)) {
+  for (const [fr, ownSeeds] of Object.entries(seeds)) {
+    const seedFiles = [...ownSeeds, ...(OVERLAY[fr] ?? []).map((o) => o.path)];
     const dps = new Set<number>();
     dps.add(dpOf(seedFiles[0]) ?? -1); // 自己的 DP 必在行里(种子本身实现这条 FR)
     for (const seed of seedFiles) {
@@ -129,7 +227,7 @@ export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignM
 
 if (process.argv[1]?.endsWith('ad-matrix-gen.mts')) {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2T;
+  const recorded = MATRIX_2026_11_28_R2U;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
   let diffs = 0;
   console.log('FR    生成                    记录                   差异');
