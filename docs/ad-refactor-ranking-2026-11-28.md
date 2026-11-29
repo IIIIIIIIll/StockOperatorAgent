@@ -95,34 +95,66 @@ score(FR) = Σ 入边权重 / Σ 破坏成本
 **单次改动收益最大的是 `FR8×DP5`:5 → 2,一步。** 单次改动收益为零的是 `FR9×DP5`
 (FR9 是源,本来就不在核内)。
 
-## 5. 执行顺序
+## 5. 执行顺序(状态:2026-11-28 已执行到第 2 步)
 
-### 第 0 步(约 30 分钟):修表,先让数字可信
+| 步骤 | 状态 | 结果 |
+| --- | --- | --- |
+| 0 修表 | ✅ 完成 | `R2U` 36/99;种子全集化;生成器只认值 import;新增 `test/ad-matrix.test.ts` 8 条门 |
+| 1 FR4 退出 | ✅ 完成 | `R2V` 34/99;核 5→**4**;`readStockInputs` 归 DP7 |
+| 2 FR8×DP5 断开 | ✅ 完成 | `R2W` 33/99;核 4→**2**(`{FR6,FR11}`);回放改读快照 |
+| 3 FR6×DP11 断开 | ⏸ **暂停** | 见下方“为什么停在这里” |
+
+### 第 0 步(已完成):修表,先让数字可信
 
 1. `SEEDS.FR6` 补 `llm/retry/toolLoop/billionsClient`;`SEEDS.FR8` 补 `store*`/`metaKeys`/`storeOps`/`desktopBridge`;
    `SEEDS.FR11` 补 `runner`/`capabilities`。重跑 `node --experimental-strip-types tools/ad-matrix-gen.mts`。
 2. 修 `tools/ad-matrix.mts` 里「四个种子对 progress 零引用」那句假证据(`FR6×DP10`)。
-3. 定 `composeYahoo*.ts` 归 DP2 还是 DP3 —— 一次决定,三个格子跟着动。
-4. 决定 `FR2×DP6`、`FR9×DP6` 两格入不入表。
+3. 定 `composeYahoo*.ts` 归 DP2 还是 DP3 —— 实际用**显式覆盖表**定成 DP3,
+   并加测试断言“多命中的必须登记”,于是正则顺序不再能静默改格子。
+4. `FR2×DP6`、`FR9×DP6` 不入表,理由写进 `ADJUDICATED_ABSENT`。
 
-做完再重跑第 4 节那张表,确认删格收益没变。
+结果:种子全集 + 只认值 import,生成器从“与记录一致靠人为排除”变成真正的上界。
 
-### 第 1 步(约 1 小时):让 FR4 退出核 —— 5 → 4
+### 第 1 步(已完成):让 FR4 退出核 —— 5 → 4
 
-1. 删 `src/pipeline.ts:355-360` 的 `fallbackMarketIntel()` 与 `:11` 的 `MCP_NO_KEY_TEXT` —— 两处调用点本来就注入了 `deps.mcp`。
+实际改动比计划小:`fallbackMarketIntel()` 留着,但它返回 pipeline 自己的常量,
+不再 import `mcp.ts`(两处文案仍逐字一致,由测试当漂移探测器)。
+`readStockInputs` 搬到新建的 `src/storeInputs.ts`(DP7),`stockInputs.ts` 只剩类型 ——
+契约 11 因此新增一条“类型文件的值 import 必须为空”。
+
+1. ~~删 `src/pipeline.ts:355-360` 的 `fallbackMarketIntel()`~~ → 实际保留函数、只切 import。
 2. 把 `readStockInputs()`(`src/stockInputs.ts:36-48`)移到装配层(`src/events.ts:9` 已在调它)。
 3. 同步改 `test/pipeline.test.ts:174`(它现在断言那两句逐字相等)。
 
 退出条件:`FR4` 行变 `[1,3,4]`,核变 4 人。
 
-### 第 2 步(约半天):砍 `FR8×DP5` —— 5 → 2
+### 第 2 步(已完成):砍 `FR8×DP5` —— 4 → 2
 
-1. 把 `RoleSnapshot {stateKey, nodeName, reviseNodeName, kind, tabTitle}` 写进 `Opinion`(`src/runHistory.ts:8` 的写入点是 `historyController.ts:330`)。
-2. 回放 `historyController.ts:299-305` 改为读记录,registry 只做兜底。
-3. **先补一个测试**:今天 `test/history-controller.test.ts` 从不断言 `openRun` 之后的 statuses。
-4. 顺手修一处不一致:`roleSpecs.ts:101-103` 规定「未知角色必须抛」,而 `historyController.ts:300` 是 `if (!r) continue` 静默跳过。
+实际做法比计划轻:**不动 `Opinion` 的必填字段**,只加可选快照。
+1. `Opinion` 加 `nodeName?` / `reviseNodeName?`;`FinalReport` 加 `managerNode?`;
+   装配层(`src/events.ts:272-300`,手里本来就有注册表)顺手写进去。
+2. `historyController.applyReportBody` 只读快照;`committee` import 变零。
+3. `lastRun` 缓存与 `AnalysisRun` 一起延长 —— 否则 lastRun 恢复路径丢经理 chip
+   (这一条是测试报出来的,不是设计时想到的)。
+4. 旧记录无快照 → chips 留空,正文照常恢复。新增测试钉住这个降级。
 
-### 第 3 步(约半天):砍 `FR6×DP11` —— 核归零
+### 第 3 步(暂停):砍 `FR6×DP11` —— 核归零
+
+**为什么停在这里:** 这一步不是“改几行 import”,而是把 6 个模块里的 **18 处配置读取**
+(|模块|处数|内容||---|---|---|
+|`webSearch.ts`|4|开关 + maxCalls + TAVILY key|
+|`mcp.ts`|4|开关 + TDX key|
+|`billionsTools.ts`|3|开关 + key + 默认上限|
+|`prefetch.ts`|3|SEARCH/TWITTER/web 三开关|
+|`llm.ts`|2|env key|
+|`billionsClient.ts`|2|env key|)改成参数,同时**保留现有优先级**
+(`显式 opts > 能力开关 > env > 默认`),而这优先级本身目前由
+`test/web-search.test.ts` / `test/mcp.test.ts` / `test/billions-tools.test.ts` 钉住。
+
+风险不在代码量,在“参数化时默默改了优先级”:那是真实行为变化(哪些源会被请求、
+烧多少额度),而单测只能证明旧断言仍过。所以这一步要么带 e2e 一起做,要么不做。
+
+做完这步的收益是把最后的核 `{FR6,FR11}` 也消掉,密度降到 32/99。计划留在下面。
 
 1. `assembleTools`(`app/lib/runner.ts:288-305`)降为 `src/toolRegistry.ts`,删 `committee.ts:161` 的重复门禁。
 2. 四个工厂收 `{enabled,maxCalls,apiKey,sources}`:`webSearch.ts:30,261`、`billionsTools.ts:112-120`、`mcp.ts:233-238,284`、`prefetch.ts:137-139`。
