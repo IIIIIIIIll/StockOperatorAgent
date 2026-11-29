@@ -1359,6 +1359,49 @@ R2W  33/99 = 33.3%   SCC = {FR6, FR11}
 `test/prompt.test.ts` 新增 4 条:三个 system 占位符必须存在;会计口径注记只许在基本面模板;
 `{market_cycle}` 只许在投资经理模板;三市场规则齐备(`cn` 的 `market_rules` 有意为空串)。
 
+### 12.23 收尾三件事:修门、把键名收进 DP7、冻结两个枢纽
+
+#### 1. 架构契约 3/5 的门是空的(已修)
+
+原判定写的是 `!/import\s+type\b/.test(整文件文本)` —— 只要文件里**任一处**有
+`import type`,整个文件就跳过。本仓几乎每个文件都有类型导入,于是这两道“值 import”门
+几乎是空的(实测:同文件一句 `import type { Market }` 就能把 `import { Store }` 放过去)。
+改成逐语句剔除(`stripTypeImports`)后重扫全树:**0 违规**(仓里本来就干净),
+并加了 4 条判定自测防退化。
+
+#### 2. 键名收回 DP7(FR2/FR9×DP7 从 C 降到 B)
+
+DataScreen 原本直接叫 `store.getMeta(unadjustedKey(ticker))` —— 它知道键怎么拼。
+现在键名只在 `src/storeInputs.ts` 出现:
+
+```text
+readF10Text / readCapitalStructure / readUnadjustedReason / readOverviewStaleJson
+readDemoDataText / isDemoData / readYahooProfileJson / readYahooAnnualJson
+```
+
+消费面拿到的是值,不再是“键 + 原始串”;`collector.ts` 也用 `isDemoData()` 替掉了自己拼键。
+**格子不变**(依赖仍然存在),变的是**深度**:C(读懂对方词表) → B(只调工具)。
+
+契约 9 相应重写成三层:负向(UI 里禁止出现 `*Key(` 构造,只扫代码不扫注释)、
+正向(读取面必须存在且被 UI 调用)、行为(横幅仍走单源措辞)。
+
+#### 3. 冻结决定:DP1 与 DP3 不拆
+
+两者扇入都是 6,但它们是**词表枢纽**不是缺陷:
+
+| 枢纽 | 被谁读 | 为什么不动 |
+| --- | --- | --- |
+| DP1 市场模型 | 6 行 | 所有面都要“这个市场叫什么/币种是什么”。拆成适配层只是把同一次查表换个地方 |
+| DP3 派生 schema | 6 行 | 指标/概览/财务序列的结构就是所有消费面的公共语言 |
+
+拆它们的唯一正当理由,是**某条 FR 需要不同的词表**。现在没有。写下来,免得下一轮又把它当技术债重开。
+
+#### 4. 不动的两处
+
+- **FR9** 是源节点(dependants 为 0),削它的边不改变任何结构;
+- **核 `{FR6,FR11}`** 不再尝试(§12.22)。
+
+
 
 
 

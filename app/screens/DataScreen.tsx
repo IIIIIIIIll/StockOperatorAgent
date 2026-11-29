@@ -6,13 +6,19 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { store } from '../lib/runner';
 import IndicatorChart, { type Bar } from '../components/IndicatorChart';
 import FinancialTrendChart from '../components/FinancialTrendChart';
-import { parseCapitalStructure } from '../../src/f10.ts';
 import { computeStockNumbers } from '../../src/stockNumbers.ts';
 import { fmtDate, fmtNumber } from '../../src/format.ts';
-import { capitalKey, DEMO_F10_KEY, DEMO_TICKER, demoDataKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey } from '../../src/metaKeys.ts';
+import {
+  readCapitalStructure,
+  readDemoDataText,
+  readF10Text,
+  readOverviewStaleJson,
+  readUnadjustedReason,
+  readYahooAnnualJson,
+  readYahooProfileJson,
+} from '../../src/storeInputs.ts';
 import { demoDataWarning, staleOverviewText, unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
-import { parseYahooCapital } from '../../src/yahoo/composeYahooOverview.ts';
 import { ratingLabel } from '../../src/yahoo/composeYahooProfile.ts';
 import { salesGrossMargin } from '../../src/chartData.ts';
 import { useTheme, type Theme } from '../theme';
@@ -43,35 +49,31 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
   const stock = store.getStock(ticker);
   // F05:reports/profit 派生 memo 化(ticker+dataVersion 变化才重算)——原每渲染
   // 重建,financialSeriesData 依赖引用不稳 → FinancialTrendChart 全图重建/闪烁
-  const f10Text = React.useMemo(
-    () => store.getMeta(f10Key(ticker)) ?? (ticker === DEMO_TICKER ? (store.getMeta(DEMO_F10_KEY) ?? '') : ''),
-    [ticker, dataVersion],
-  );
+  const f10Text = React.useMemo(() => readF10Text(store, ticker), [ticker, dataVersion]);
   const reports = React.useMemo(() => store.getPerformanceReports(ticker), [ticker, dataVersion]);
   // 股本结构:web 采集经 webCollect 持久化 meta capitalKey(ticker)(股本结构节文本);
   // hk/us 无 F10 文本 → 回退 Yahoo 链写的 yahoo-capital:(JSON 股本,换手率列分母);
   // demo/未采集 → null(换手率列显示 N/A,与 Python 缺股本语义一致)
-  const capital = React.useMemo(() => {
-    const text = store.getMeta(capitalKey(ticker));
-    if (text) return parseCapitalStructure(text);
-    return parseYahooCapital(store.getMeta(yahooCapitalKey(ticker)));
-  }, [ticker, dataVersion]); // F18:重采集后 meta 更新 → 换手率列不再 stale
+  const capital = React.useMemo(
+    () => readCapitalStructure(store, ticker),
+    [ticker, dataVersion], // F18:重采集后 meta 更新 → 换手率列不再 stale
+  );
   // 前复权降级标记(§8.1 / 2026-11-27 分析 §9.1b):采集链前复权失败时入库日K 是
   // **未复权**原值,拆股/除权缺口会被下面每一处「涨跌幅」渲染成真实涨跌。
   // 提示词侧由 pipeline 块 1 加警;pipeline 与 UI 是同一份数据的两个渲染面,
   // 任一面漏标就会让同一序列在提示词里「含缺口」、在界面上是事实(拆分的系统范围)。
   // 措辞单源 src/degradation.ts unadjustedWarning;空串/缺键(已复权)→ 不渲染。
   const unadjustedReason = React.useMemo(
-    () => store.getMeta(unadjustedKey(ticker)) ?? '',
+    () => readUnadjustedReason(store, ticker),
     [ticker, dataVersion],
   );
   // 概览陈旧槽(§8 登记项 2):mergeOverview 保留了旧值时,该值不是当日的。
   const overviewStaleJson = React.useMemo(
-    () => store.getMeta(overviewStaleKey(ticker)) ?? '',
+    () => readOverviewStaleJson(store, ticker),
     [ticker, dataVersion],
   );
   // 演示数据标记(§8 登记项 6):这票还没采集过,屏幕上是内置 demo 集。
-  const demoData = React.useMemo(() => store.getMeta(demoDataKey(ticker)) ?? '', [ticker, dataVersion]);
+  const demoData = React.useMemo(() => readDemoDataText(store, ticker), [ticker, dataVersion]);
 
   // ─── 单一数字出口(公理化分析 §9.5)─────────────────────────────────
   // 本页不再自己调 composeOverview / computeAll / parseIndicatorSection —— 数字统一
@@ -94,8 +96,8 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       // 有 bars 时 today 恒为末根日期(不读时钟,FR9×DP8);空 bars 只喂早退分支。
       today: bars.at(-1)?.date ?? '',
       overviewPatch: market === 'cn' ? null : ((stock?.overview ?? {}) as Record<string, number | string>),
-      yahooProfileJson: market === 'cn' ? null : store.getMeta(yahooProfileKey(ticker)),
-      yahooAnnualJson: market === 'cn' ? null : store.getMeta(yahooAnnualKey(ticker)),
+      yahooProfileJson: market === 'cn' ? null : readYahooProfileJson(store, ticker),
+      yahooAnnualJson: market === 'cn' ? null : readYahooAnnualJson(store, ticker),
       unadjustedReason,
       overviewStaleJson,
     }),

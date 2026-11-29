@@ -387,12 +387,32 @@ describe('契约 8:Android release bundle 的 node 内建垫依赖在根 package
 //   2. 警句字面量只有一个来源 —— 第二个渲染面 import 函数,不手写文案。
 // 任一条失败,都说明「同一份数据两个事实」回来了。
 describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间单源', () => {
-  it('DataScreen 读 unadjusted: 并渲染同一句警句(pipeline 块 1 之外的第二渲染面)', () => {
-    const src = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
-    expect(src, 'DataScreen 必须读 unadjustedKey(ticker) —— 缺则未复权序列在界面上被当成事实')
-      .toContain('store.getMeta(unadjustedKey(ticker))');
-    expect(src, 'DataScreen 横幅必须调用 unadjustedWarning(措辞单源)')
-      .toContain('unadjustedWarning(unadjustedReason)');
+  // 2026-11-28(FR9×DP7):DataScreen 不再自己拼 meta 键。键名与存储形状归 DP7 的
+  // 读取面(`src/storeInputs.ts`)。断言相应改成三层:
+  //   ① 负向:UI 里不得出现任何 `*Key(` 构造函数(否则它又在拼键名);
+  //   ② 正向:读取面真的存在且被 UI 调用(防“把断言删掉就好”的空转);
+  //   ③ 行为:横幅仍走 degradation 的单源措辞。
+  const dataScreen = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
+  const readers = fs.readFileSync('src/storeInputs.ts', 'utf8');
+
+  it('DataScreen 不直接拼 meta 键(降级标记经读取面)', () => {
+    // 只扫**代码**,不扫注释:文件头注释里解释历史时会提到 capitalKey(ticker),
+    // 那是说明而不是调用。本仓的契约历来栽在“扫原文”上(见契约 12 的 stripComments)。
+    const codeOnly = dataScreen.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(
+      codeOnly,
+      'DataScreen 里出现 *Key( 说明它又在拼键名 —— 键名是 DP7 的词表,请用 storeInputs 的读取函数',
+    ).not.toMatch(/\b(f10Key|capitalKey|yahooCapitalKey|yahooProfileKey|yahooAnnualKey|unadjustedKey|overviewStaleKey|demoDataKey)\(/);
+    for (const fn of ['readUnadjustedReason', 'readOverviewStaleJson', 'readCapitalStructure', 'readF10Text']) {
+      expect(readers, `读取面缺 ${fn}`).toContain(`export function ${fn}`);
+      expect(dataScreen, `DataScreen 没调 ${fn}`).toContain(`${fn}(store, ticker)`);
+    }
+  });
+
+  it('DataScreen 读前复权标记并渲染同一句警句(pipeline 块 1 之外的第二渲染面)', () => {
+    expect(dataScreen, '横幅必须调用 unadjustedWarning(措辞单源)').toContain(
+      'unadjustedWarning(unadjustedReason)',
+    );
   });
 
   it('警句字面量只在 src/degradation.ts 出现(禁第二处手写)', () => {
@@ -409,7 +429,7 @@ describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间
     // 同一形态的第三个实例:mergeOverview 的“保留旧值”如果只落库不告知读者,
     // 界面就把几天前的 volume/PE 当成当日值渲染。
     const src = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
-    expect(src, 'DataScreen 必须读 overviewStaleKey(ticker)').toContain('store.getMeta(overviewStaleKey(ticker))');
+    expect(src, 'DataScreen 必须经读取面拿陈陋标记').toContain('readOverviewStaleJson(store, ticker)');
     expect(src, 'DataScreen 横幅必须调 staleOverviewText(措辞单源)').toContain('staleOverviewText(numbers.overviewStale)');
     const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
     expect(pipe, '提示词侧同样要报(否则又是两个系统范围)').toContain('staleOverviewText(numbers.overviewStale)');

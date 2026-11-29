@@ -11,12 +11,19 @@
 
 import type { StoreLike } from './store.ts';
 import {
+  capitalKey,
+  DEMO_F10_KEY,
+  DEMO_TICKER,
   demoDataKey,
+  f10Key,
   overviewStaleKey,
   unadjustedKey,
   yahooAnnualKey,
+  yahooCapitalKey,
   yahooProfileKey,
 } from './metaKeys.ts';
+import { parseCapitalStructure } from './f10.ts';
+import { parseYahooCapital } from './yahoo/composeYahooOverview.ts';
 import type { StockInputs } from './stockInputs.ts';
 
 /** 一次读完该 ticker 的全部输入。市场无关的读全在这里;cn/hk/us 的**取舍**留在
@@ -32,4 +39,53 @@ export function readStockInputs(store: StoreLike, ticker: string): StockInputs {
     overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
     demoData: store.getMeta(demoDataKey(ticker)),
   };
+}
+
+// ─── UI 读取面(2026-11-28,FR9×DP7)──────────────────────────────────────
+// 为什么不是“多几个包装函数”:键名是 DP7 的**词汇**。DataScreen 原本直接叫
+// `store.getMeta(unadjustedKey(ticker))` —— 它知道键怎么拼、也知道值是原始串。
+// 键名或存储形状一改,UI 就得跟着改。摆到这里以后:
+//   · 键名只在 DP7 出现(DataScreen 不再 import metaKeys 的构造函数);
+//   · 消费者拿到的是值(字符串/对象),不是“键 + 原始串”。
+// 注意:这些**不是缓存**,仍然每次进 store 读,行为与之前逐个 getMeta 逐字节一致。
+
+export function readUnadjustedReason(store: StoreLike, ticker: string): string {
+  return store.getMeta(unadjustedKey(ticker)) ?? '';
+}
+
+export function readOverviewStaleJson(store: StoreLike, ticker: string): string {
+  return store.getMeta(overviewStaleKey(ticker)) ?? '';
+}
+
+export function readDemoDataText(store: StoreLike, ticker: string): string {
+  return store.getMeta(demoDataKey(ticker)) ?? '';
+}
+
+/** demo 数据不算“今日已采集”:采集门用它把自己挡在外面(§8 登记项 6)。 */
+export function isDemoData(store: StoreLike, ticker: string): boolean {
+  return Boolean(store.getMeta(demoDataKey(ticker)));
+}
+
+export function readYahooProfileJson(store: StoreLike, ticker: string): string | null {
+  return store.getMeta(yahooProfileKey(ticker));
+}
+
+export function readYahooAnnualJson(store: StoreLike, ticker: string): string | null {
+  return store.getMeta(yahooAnnualKey(ticker));
+}
+
+/** F10 文本:该票无 F10 且是 demo 票时回退内置 `demo:f10` 键。 */
+export function readF10Text(store: StoreLike, ticker: string): string {
+  return store.getMeta(f10Key(ticker)) ?? (ticker === DEMO_TICKER ? (store.getMeta(DEMO_F10_KEY) ?? '') : '');
+}
+
+/** 股本结构:`capital:` 文本 → 否则 hk/us 的 `yahoo-capital:` JSON → 否则 null。
+ *  两条键及其优先级都是 DP7 的决定,不是 DataScreen 的。 */
+export function readCapitalStructure(
+  store: StoreLike,
+  ticker: string,
+): ReturnType<typeof parseCapitalStructure> {
+  const text = store.getMeta(capitalKey(ticker));
+  if (text) return parseCapitalStructure(text);
+  return parseYahooCapital(store.getMeta(yahooCapitalKey(ticker)));
 }
