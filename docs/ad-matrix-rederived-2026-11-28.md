@@ -1407,6 +1407,57 @@ DataScreen 是本轮唯一改到的用户可见文件,所以单跑了一次演�
 页面渲染 11124 字符 / 分析 3s / 7 个 chip / 抽屉 / 设置页 / 决策价位,控制台异常 **0**。
 全量单测 1216 通过。矩阵零漂移 —— 本轮没有动格子,只动了两条边的深度。
 
+### 12.24 meta 键载荷普查 —— 矩阵看不到的那一半
+
+矩阵量的是 import。同样真实的一类耦合是**值形状**:同一个 JSON 形状被 DP2 写、
+DP7 原串搬运、DP3 解析。这一轮把 11 个 meta 键逐个数了一遍(写/读/解析/文档)。
+
+| 键 | 形状 | 写 | 读 | 解析器 |
+| --- | --- | --- | --- | --- |
+| `demo:f10` | 文本 | runner:86 | storeInputs:79 | — |
+| `f10:<t>` | 文本 | applyCollected:188 | deviceCollect:121 / runner:135 | — |
+| `capital:<t>` | 文本(结构节) | applyCollected:198 | storeInputs:88 | `parseCapitalStructure`(f10) |
+| `yahoo-capital:<t>` | **JSON** 股本 | applyCollected:297 | storeInputs:90 | `parseYahooCapital`(DP3) |
+| `yahoo-profile:<t>` | **JSON** YahooProfile | applyCollected:294 | storeInputs:36,70 | `parseYahooProfile`(DP3) |
+| `yahoo-annual:<t>` | **JSON** 年度行数组 | applyCollected:286 | applyCollected:281 + storeInputs:37 | **两个**:`readAnnualRows`(DP2) 与 `parseYahooAnnualReports`(DP3) |
+| `name:<t>` | 字符串 | quoteClient:99 | quoteClient:99 | — |
+| `unadjusted:<t>` | 原因串(空=已复权) | applyCollected:204,303 | storeInputs:38 | — |
+| `overview-stale:<t>` | **JSON** `{slot:date}` | applyCollected:255 | storeInputs:39 | `parseOverviewStale`(DP3) |
+| `demo-data:<t>` | 标记 `'1'` | applyCollected:148 / runner:88 | storeInputs:40 | — |
+| `soa:runs-migrated` | 标记 | historyController:272 | historyController:242 | — |
+
+另有两个带类型的数据面不在 meta: `soa:last-run`(`LastRunRecord` + 校验)与历史归档
+(`AnalysisRun` + `isOpinionList`)。
+
+#### 四条结论
+
+1. **11 个键里 4 个是 JSON blob,而这些形状没有主。**它们由 DP2 写、DP7 当**原串**
+   转存/传递、由 DP3 解。一个形状跨三个 DP,但“这份 schema 归谁”从来没被回答。
+   矩阵里那些 `FR2/FR4/FR9×DP7` 的 C 级边,指的正是这件事。
+2. **`yahoo-annual` 有两份独立解析器**(`applyCollected.readAnnualRows` 用于写入时合并,
+   `composeYahooReports.parseYahooAnnualReports` 用于读取)。两份都在校验同一组字段,改一个
+   忘另一个不会红。
+3. **没有任何 blob 带 schema 版本。**`JSON.parse` 后只做形状校验:
+   `yahoo-*` 四处在 `composeYahoo*`,归档在 `parseAnalysisRun`。meta 侧的旧值没有迁移钩子,
+   但也没有版本字段可以“拒绝旧形状”。
+4. **唯一有阅读校验的是归档,不是 meta。**`isOpinionList` / `parseAnalysisRun` 挡住了
+   陈旧记录,而 `getMeta(yahooProfileKey)` 直接 `JSON.parse` 后 `as`。异常路径靠 try/catch 降级为 null。
+
+#### 下一步(如果继续)
+
+把四个 blob 的解析器收到 DP7(存储边界),返回**类型化值**:
+`readYahooProfile(store,t): YahooProfile | null`、`readYahooAnnual(store,t): AnnualRow[]`、
+`readOverviewStale(...): Record<string,string> | null`、`readYahooCapital(...): CapitalData | null`。
+收益具体而不空:
+
+- 4 个形状从“无主”变“DP7 拥有”,DP3 只收类型化记录;
+- `yahoo-annual` 的两份解析器合成一份;
+- 形状改动从“运行时静默”变成“边界处编译报错”;
+- 库里 `DP7` 的每条入边从 C(读懂形状)降为 B(只调工具),与上一节同形。
+
+代价:约半天,改 `storeInputs` / `pipeline` / `applyCollected` / `stockNumbers` 四处签名。
+
+
 
 
 
