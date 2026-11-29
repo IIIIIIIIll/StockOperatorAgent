@@ -7,12 +7,12 @@
 //     多 ×DP2  ← src/roleSpecs.ts → src/yahoo/composeYahooProfile.ts
 //
 // 用法:node --experimental-strip-types tools/ad-matrix-diff.mts [FR...]
-import { ADJUDICATED_ABSENT, MATRIX_2026_11_28_R2W } from './ad-matrix.mts';
+import { ADJUDICATED_ABSENT, MATRIX_2026_11_29_R2X } from './ad-matrix.mts';
 import { edgesOf, generateMatrix } from './ad-matrix-gen.mts';
 
 const only = process.argv.slice(2).filter((a) => /^FR\d+$/.test(a));
 const generated = generateMatrix();
-const recorded = MATRIX_2026_11_28_R2W;
+const recorded = MATRIX_2026_11_29_R2X;
 const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])]
   .filter((fr) => only.length === 0 || only.includes(fr))
   .sort();

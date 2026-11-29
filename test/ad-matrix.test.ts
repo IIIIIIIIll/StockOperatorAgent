@@ -28,7 +28,7 @@ import {
   faceOf,
   generateMatrix,
 } from '../tools/ad-matrix-gen.mts';
-import { MATRIX_2026_11_28_R2W, ADJUDICATED_ABSENT, DEFAULT_DP_OWNER } from '../tools/ad-matrix.mts';
+import { MATRIX_2026_11_29_R2X, ADJUDICATED_ABSENT, DEFAULT_DP_OWNER, density, frDependencyGraph, stronglyConnected } from '../tools/ad-matrix.mts';
 
 const SKIP = new Set(['node_modules', 'dist', 'build', '.expo', 'android', 'ios', '.git']);
 
@@ -97,7 +97,7 @@ describe('AD 矩阵:种子 = 实现面', () => {
 
 describe('AD 矩阵:生成器与记录之间的每个差异都被裁定过', () => {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2W;
+  const recorded = MATRIX_2026_11_29_R2X;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
 
   const unrecorded: Array<{ fr: string; dp: number }> = [];
@@ -192,6 +192,23 @@ describe('AD 矩阵:核心格子的每条见证边都被钉住', () => {
       ).toEqual([...expected].sort());
     });
   }
+});
+
+describe('AD 矩阵:核当前为空(2026-11-29 记录态)', () => {
+  // 这是**记录态冻结**,不是「代码永远不该耦合」的断言:
+  // 想记录一个会成环的新格子,就同时改这里并把新环写进 §12.33 之后的小节。
+  // 反过来,如果某次改动**无意**把环带回来,这里会先红 —— 不需要等人去跑工具。
+  it('R2X 的 FR→FR 图没有多节点强连通分量', () => {
+    const comps = stronglyConnected(frDependencyGraph(MATRIX_2026_11_29_R2X))
+      .filter((c) => c.length > 1)
+      .map((c) => [...c].sort((a, b) => a.localeCompare(b)));
+    expect(comps, '核从空变非空 = 记录里多了一条环边,请确认是有意为之').toEqual([]);
+  });
+
+  it('密度 32/99(记录态)', () => {
+    const d = density(MATRIX_2026_11_29_R2X);
+    expect({ cells: d.cells, total: d.total }).toEqual({ cells: 32, total: 99 });
+  });
 });
 
 describe('AD 矩阵:每个顶层模块都必须可归类', () => {

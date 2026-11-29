@@ -14,7 +14,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADJUDICATED_ABSENT, MATRIX_2026_11_28_R2W, type DesignMatrix } from './ad-matrix.mts';
+import { ADJUDICATED_ABSENT, MATRIX_2026_11_29_R2X, type DesignMatrix } from './ad-matrix.mts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -261,7 +261,7 @@ export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignM
 
 if (process.argv[1]?.endsWith('ad-matrix-gen.mts')) {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2W;
+  const recorded = MATRIX_2026_11_29_R2X;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
   let unexplained = 0;
   let adjudicated = 0;

@@ -267,6 +267,38 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-29(二十二):**`FR11×DP6` 裁定 NOT-REAL —— 核归零**。32/99 = 32.3%。
+ *
+ *  机制先消失,记账后跟上。`e907369` 把可达性探测从 `app/lib/settings.ts`(DP11)
+ *  搬到 `src/llm.ts`(DP6):面板改收注入值,第二套 chat/completions 传输被删。
+ *  剩下的 DP6 边只剩两个零策略工具 —— `sanitizeLlmValue`(纯文本净化)与
+ *  `llmBaseUrlError`(一条正则)。它们与本仓已裁定过的 `decodeEntities` /
+ *  `fetchWithTimeout` / `fmtDate` 同族:**值/工具不是决策**。
+ *
+ *  FR11 行 `[6,7,11]` → `[7,11]`,图上最后一条环边 `FR11→FR6` 消失:
+ *    删前 multi-node SCC = `{FR6,FR11}`;删后 = 无。
+ *  **这不是「又删了一格」,是「那条边背后的机制已经不存在了」。**
+ *
+ *  反方向 `FR6→DP11` 不动 —— 那条腿的否决理由(§12.22,构建时内联的
+ *  `EXPO_PUBLIC_*` 让 import 图只能看到一半)仍然成立。
+ *
+ *  可复现:`node --experimental-strip-types tools/ad-matrix.mts` 现在会直接打
+ *  R2 系列的密度与 SCC 核(此前那两个数只写在散文里)。 */
+export const MATRIX_2026_11_29_R2X: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [1, 3],
+    FR4: [1, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 3, 7],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [7, 11],
+  },
+};
+
 /** 2026-11-28(二十一):重构 step 2 —— **FR8×DP5 断开,核从 4 人变 2 人**。33/99 = 33.3%。
  *
  *  归档回放不再查角色注册表:装配层(`events.ts`)把 `nodeName` / `reviseNodeName` /
@@ -352,6 +384,7 @@ export const MATRIX_2026_11_28_R2U: DesignMatrix = {
  *  每一条都必须写清楚“为什么不成立”,否则下一个人会把它当成漏记重加回去。 */
 export const ADJUDICATED_ABSENT: Record<string, string> = {
   'FR3×DP2': 'composeYahoo* → quoteSummary 的 rawNum/rec/str 是载荷解析工具(机制),不是 DP2 的决策(§12.16 三人改判)',
+  'FR11×DP6': 'e907369 之后只剩 sanitizeLlmValue + llmBaseUrlError 两个零策略工具 import(纯文本净化 / 一条正则);传输实现已搬进 DP6。与 decodeEntities / fetchWithTimeout / fmtDate 同族 —— 值/工具不是决策(§12.33)',
   'FR6×DP2': '仅 yahooClient.fetchWithTimeout 一个无策略 wrapper;实证据句「零 import」已在 §12.15 更正',
   'FR9×DP2': 'useAnalysis 选好 collector 再注入 —— 调用方接线(§12.13 排除条款)',
   'FR11×DP2': '设置不读采集;反向也是多记(§12.13,3:0)',
@@ -1020,6 +1053,21 @@ export function minimalStagingObstruction(matrix: DesignMatrix): string[] | null
 }
 
 if (process.argv[1]?.endsWith('ad-matrix.mts')) {
+  // R2 系列(11×11):DP 排列枚举是 11! = 39.9M,默认跑不动 —— 改用**强连通分量**
+  // 报「核」。这一段是 doc 里 `{FR6,FR11}` / `<none>` 那个数的**可复现来源**;
+  // §12.31 之前的那些数字只写在散文里,谁都无法用命令复核。
+  for (const [label, matrix] of [
+    ['2026-11-29-R2X', MATRIX_2026_11_29_R2X],
+    ['2026-11-28-R2W', MATRIX_2026_11_28_R2W],
+  ] as const) {
+    const d = density(matrix);
+    const comps = stronglyConnected(frDependencyGraph(matrix)).filter((c) => c.length > 1);
+    const core = comps.length
+      ? comps.map((c) => `{${[...c].sort((a, b) => a.localeCompare(b)).join(',')}}`).join(' ')
+      : '<none>';
+    console.error(`${label}: ${d.cells}/${d.total} = ${d.pct.toFixed(1)}%  SCC核=${core}`);
+  }
+
   // 11×11 的 R2 矩阵要枚举 39.9M 个排列(比 9! 大 110 倍),默认不跑。
   const all: Array<readonly [string, DesignMatrix]> = process.env.AD_FULL === '1'
     ? [
