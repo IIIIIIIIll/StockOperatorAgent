@@ -178,27 +178,70 @@ describe('契约 2:src 无 react-native import(平台纯净)', () => {
 const BS3_DIRECT_WHITELIST: Whitelist = { 'src/store.ts': true, 'tools/probe.mts': true };
 const STORE_VALUE_WHITELIST: Whitelist = { 'tools/probe.mts': true };
 
+/** 逐条剔掉纯类型 import **语句**(不是整文件豁免)。
+ *
+ *  2026-11-28(审计):原判定写的是 `!/import\s+type\b/.test(整文件文本)` ——
+ *  只要文件里**任意一处**出现 `import type`,整个文件就被跳过。本仓几乎每个文件
+ *  都有类型导入,于是这两道“值 import”门几乎是空的(实测:同文件里一句
+ *  `import type { Market }` 就能把 `import { Store } from './store.ts'` 放过去)。
+ *  现在按语句剔除 —— 类型导入只豁免它自己。 */
+function stripTypeImports(text: string): string {
+  return text.replace(/^[ \t]*import\s+type\s[\s\S]*?from\s*['"][^'"]+['"]\s*;?/gm, '');
+}
+
+/** better-sqlite3 直接值 import(逐语句判定)。 */
+function hasBetterSqlite3ValueImport(text: string): boolean {
+  return /(?:from\s*|require\(\s*|import\(\s*|^\s*import\s+)['"]better-sqlite3['"]/m.test(
+    stripTypeImports(text),
+  );
+}
+
+/** store.ts 的 `Store` 值 import(逐语句判定;`StoreLike` 不算)。 */
+function hasStoreValueImport(text: string): boolean {
+  const code = stripTypeImports(text);
+  return (
+    /import\s+\{[^}]*\bStore\b[^}]*\}\s*from\s*['"][^'"]*store\.ts['"]/.test(code) ||
+    /import\s+Store\s+from\s*['"][^'"]*store\.ts['"]/.test(code)
+  );
+}
+
+describe('契约 3 的判定本身:类型导入只豁免它自己那一条语句', () => {
+  it('同一文件里有 import type 也有值 import → 必须算违规', () => {
+    const sample = "import type { Market } from './market.ts';\nimport { Store } from './store.ts';";
+    expect(hasStoreValueImport(sample)).toBe(true);
+  });
+
+  it('只有类型导入 → 不算违规', () => {
+    expect(hasStoreValueImport("import type { Store, StoreLike } from './store.ts';")).toBe(false);
+  });
+
+  it('多行的 value import 也要抓到', () => {
+    const sample = "import {\n  Store,\n  type StoreLike,\n} from '../src/store.ts';";
+    expect(hasStoreValueImport(sample)).toBe(true);
+  });
+
+  it('better-sqlite3 同理(type 豁免只到语句边界)', () => {
+    expect(
+      hasBetterSqlite3ValueImport("import type { X } from './x.ts';\nimport Database from 'better-sqlite3';"),
+    ).toBe(true);
+    expect(hasBetterSqlite3ValueImport("import type Database from 'better-sqlite3';")).toBe(false);
+  });
+});
+
 describe('契约 3:better-sqlite3 仅 type import(值 import 白名单 probe/test)', () => {
   it('better-sqlite3 直接值 import 仅限实现面 store.ts 与 Node 侧白名单', () => {
     const all = [...SRC_TS, ...APP_TS, ...TOOLS_MTS, ...TEST_TS];
     const violations = scan(
       all,
-      (t) =>
-        !/import\s+type\b/.test(t) && // type-only 擦除,合法
-        /(?:from\s*|require\(\s*|import\(\s*|^\s*import\s+)['"]better-sqlite3['"]/.test(t),
+      hasBetterSqlite3ValueImport,
       (f) => f in BS3_DIRECT_WHITELIST || f.startsWith('test/'),
     );
     expect(violations, 'better-sqlite3 值 import 仅限 src/store.ts(实现本体)+ tools/probe.mts + test/*').toEqual([]);
   });
 
   it('src/app 无 Store 值 import(store.ts 消费方必须 type-only)', () => {
-    const violations = scan(
-      [...SRC_TS, ...APP_TS],
-      (t) =>
-        !/import\s+type\b/.test(t) &&
-        (/(?:import\s+\{[^}]*\bStore\b[^}]*\}\s*from\s*['"][^'"]*store\.ts['"])/.test(t) ||
-          /import\s+Store\s+from\s*['"][^'"]*store\.ts['"]/.test(t)),
-      (f) => f in STORE_VALUE_WHITELIST || f.startsWith('test/'),
+    const violations = scan([...SRC_TS, ...APP_TS], hasStoreValueImport, (f) =>
+      f in STORE_VALUE_WHITELIST || f.startsWith('test/'),
     );
     expect(violations, 'Store 值 import 会把 better-sqlite3 拖进 web/RN bundle——必须 import type { StoreLike }').toEqual([]);
   });
