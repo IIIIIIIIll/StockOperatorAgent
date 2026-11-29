@@ -3,8 +3,12 @@
 // 可选 LLM_REASONING_EFFORT。seed 对齐 Python 114514。
 import { ChatOpenAI } from '@langchain/openai';
 import { envValue } from './env.ts';
+import { error as logError, info, warn } from './log.ts';
 
 const REQUIRED = ['LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL'] as const;
+/** Base URL 前缀不合法的唯一文案 —— `readLlmEnv`（构造）与 `llmBaseUrlError`（面板/探测）
+ *  同一条。两份字面量并存时改动只会落到一处（本条原为“同一句文案”的口头约定）。 */
+const LLM_BASE_URL_ERROR = 'LLM_BASE_URL 必须以 http:// 或 https:// 开头';
 const LLM_ENV_KEYS = ['LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL', 'LLM_REASONING_EFFORT'] as const;
 
 /** 缺省 env 来源（envValue 逐键读取,typeof process 守卫单点）——优先级:
@@ -41,7 +45,7 @@ export function readLlmEnv(env?: Record<string, string | undefined>): LlmConfig 
   }
   const baseUrl = (e.LLM_BASE_URL as string).trim();
   if (!/^https?:\/\//.test(baseUrl)) {
-    throw new MissingLlmConfigError('LLM_BASE_URL 必须以 http:// 或 https:// 开头');
+    throw new MissingLlmConfigError(LLM_BASE_URL_ERROR);
   }
   const cfg: LlmConfig = {
     apiKey: (e.LLM_API_KEY as string).trim(),
@@ -103,4 +107,187 @@ export function createLlm(cfg: LlmConfig, opts?: { proxyBase?: string }): ChatOp
 /** make_llm 等价：读 env → createLlm。env 注入优先；缺省 → envValue 逐键。 */
 export function makeLlm(env?: Record<string, string | undefined>): ChatOpenAI {
   return createLlm(readLlmEnv(env));
+}
+
+// ─── 模型可达性探测 ─────────────────────────────────────────────────────────
+// 归属：一次真实的 chat/completions 调用 = DP6「怎么发一次模型请求」。
+// 2026-11-29 之前这段实现在 app/lib/settings.ts（DP11）里，与 createLlm 各自维护
+// 代理路径、X-SOA-Token 门头与错误分类 —— 两套传输，改一处不会提醒另一处。
+// 现在实现单点在这里：设置面板把探测函数当参数收下并画出来（拿到的是值），
+// 不再自己发这一枪。
+
+export interface ReachabilityResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
+/** CR-37：Base URL 必须带 http(s):// —— 与 readLlmEnv 同一句文案、同一道门。
+ *  面板/探测先过此门，避免存进一个到分析时才炸的值（真机报底层 TypeError）。 */
+export function llmBaseUrlError(baseUrl: string): string | null {
+  const v = sanitizeLlmValue(baseUrl);
+  if (!v) return null; // 空值由三键齐全门负责
+  return /^https?:\/\//.test(v) ? null : LLM_BASE_URL_ERROR;
+}
+
+/** LLM 可达性监测：POST 最小 chat/completions（ping 消息 + max_tokens:64）验证
+ *  连通 + 认证 + 推理链路——属真实计费调用，预算刻意压到最小（max_tokens 16 实测
+ *  回复为空，故取 64）。不用 GET {baseUrl}/models：它只证明端点可达与认证，覆盖
+ *  不到 chat/completions 推理链路（本函数以 chat 2xx 响应为通过判据，见
+ *  classifyChatResponse）。同源 /llm-proxy 优先（绕开浏览器 CORS），代理不可用再
+ *  回退直连；浏览器 CORS 限制下直连 fetch 可能失败——按错误消息如实展示。 */
+export async function probeLlmReachability(cfg: LlmConfig): Promise<ReachabilityResult> {
+  const baseError = llmBaseUrlError(cfg.baseUrl);
+  if (baseError) {
+    warn(`LLM 可达性检测跳过:${baseError}`);
+    return { ok: false, latencyMs: 0, message: baseError };
+  }
+  const base = sanitizeLlmValue(cfg.baseUrl).replace(/\/+$/, '');
+  // R-04：可达性检测也是净化入口 —— Authorization 头直接拼 key 时不能只 trim，
+  // 粘贴带入的 NUL/控制字符会被 undici/OkHttp 拒（400/404），UI 却显示「不可达」。
+  const key = sanitizeLlmValue(cfg.apiKey);
+  const model = sanitizeLlmValue(cfg.model);
+  if (!base || !key || !model) {
+    warn(`LLM 可达性检测跳过:三键不齐`);
+    return { ok: false, latencyMs: 0, message: '三键不齐,无法检测' };
+  }
+  let host = base;
+  try {
+    host = new URL(base).host;
+  } catch {
+    /* 保留原文 */
+  }
+  info(`LLM 可达性检测(同源代理提问):${host} model=${model}`);
+  const t0 = Date.now();
+  const payload = {
+    base,
+    model,
+    messages: [{ role: 'user', content: 'ping' }],
+    max_tokens: 64, // reasoning 模型会消耗部分预算(max_tokens 16 实测回复为空)
+  };
+  // 1) 同源代理优先（dev server / server.mjs 都有 /llm-proxy）——绕开浏览器
+  //    CORS，拿到真实服务端响应；代理本身不可用（纯静态 server）再回退直连
+  try {
+    // S6：远程模式（server HOST=0.0.0.0 非回环）要求 X-SOA-Token == SOA_ACCESS_TOKEN。
+    // 直接成员访问（EXPO_PUBLIC_* 内联契约，与 createLlm 同款）；未设 → 不带头。
+    // Authorization 仍是 LLM 供应商 key（代理透传上游），与门头互不干扰。
+    const soaToken = process.env.EXPO_PUBLIC_SOA_ACCESS_TOKEN;
+    const viaProxy = await fetch('/llm-proxy/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        ...(soaToken ? { 'X-SOA-Token': soaToken } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    // F19：仅当代理「缺失/不可达」才回退直连 —— 判据：fetch 拒绝（无服务），或
+    // 响应非代理产物（纯静态托管：SPA fallback 200 HTML / 404 文本；代理恒回
+    // JSON）。上游 401/404/429/502 的 JSON 透传是**真实 LLM 应答**，必须
+    // classify 展示（如 404 → 「Base URL 缺 /v1」），不再误判为「代理缺失」。
+    if ((viaProxy.headers.get('content-type') ?? '').includes('application/json')) {
+      return await classifyChatResponse(viaProxy, host, model, Date.now() - t0);
+    }
+    warn(`LLM 代理不可用(HTTP ${viaProxy.status} 非 JSON 响应)——回退浏览器直连`);
+  } catch {
+    warn('LLM 代理不可达——回退浏览器直连');
+  }
+  try {
+    const resp = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify(payload),
+    });
+    return await classifyChatResponse(resp, host, model, Date.now() - t0);
+  } catch (err) {
+    const ms = Date.now() - t0;
+    const msg = err instanceof Error ? err.message : String(err);
+    logError(`LLM 不可达:${host}(${ms}ms)——${msg}`);
+    return {
+      ok: false,
+      latencyMs: ms,
+      message: msg.includes('fetch')
+        ? `浏览器请求失败(CORS 或网络不可达)——本环境无 /llm-proxy 代理(请用 npx expo start 或 node server.mjs 启动)。`
+          + 'Node/真机 App 无此限制(`npm run probe` 可直连验证)'
+        : msg,
+    };
+  }
+}
+
+/** 本代理自己的拒绝信封（`{error: "中文串"}`）——与上游认证失败区分。
+ *  2026-11-04 实证：代理 SSRF 拒绝曾与 key 错误合流成「认证失败」。 */
+function proxyRejection(resp: Response, text: string): string | null {
+  // R-27：只认代理自己的标记头 —— 上游 401 也用 {error:"..."} 形状，纯形状判别
+  // 会把上游认证失败误标「代理拒绝」并丢掉「检查 API Key」提示。
+  if (resp.headers.get('x-soa-proxy-reject') !== '1') return null;
+  try {
+    const data = JSON.parse(text) as { error?: unknown };
+    return typeof data.error === 'string' && data.error !== '' ? data.error : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 上游错误摘要：`{error:{code,message}}` / `{message}` / 纯文本 → 一行简短串。 */
+function errorDetail(text: string): string {
+  try {
+    const data = JSON.parse(text) as { error?: unknown; message?: unknown };
+    const e = data.error;
+    if (e && typeof e === 'object') {
+      const o = e as { code?: unknown; message?: unknown };
+      const parts = [o.code, o.message].filter((x): x is string => typeof x === 'string' && x !== '');
+      if (parts.length) return parts.join(': ').slice(0, 160);
+    }
+    if (typeof data.message === 'string') return data.message.slice(0, 160);
+  } catch {
+    /* 非 JSON：走下方纯文本截断 */
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+/** chat 响应分类：成功解析回复内容展示；失败按状态码给原因。 */
+// 导出供单测（401/403 分流：代理拒绝 vs 上游认证失败；上游错误体不再丢弃）。
+export async function classifyChatResponse(
+  resp: Response,
+  host: string,
+  model: string,
+  ms: number,
+): Promise<ReachabilityResult> {
+  const text = await resp.text();
+  if (resp.ok) {
+    try {
+      const data = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }> };
+      const reply = (data.choices?.[0]?.message?.content ?? '').trim();
+      info(`LLM 可达且真实回复:${host} ${ms}ms 回复「${reply.slice(0, 40)}」`);
+      return { ok: true, latencyMs: ms, message: `${ms}ms,回复:「${reply.slice(0, 60) || '(空)'}」` };
+    } catch {
+      info(`LLM 可达:${host} ${ms}ms(响应非 JSON)`);
+      return { ok: true, latencyMs: ms, message: `${ms}ms` };
+    }
+  }
+  if (resp.status === 401 || resp.status === 403) {
+    // 代理自身的策略拒绝（SSRF/Origin/token）→ 直接透传原因，不误导成 key 错误
+    const rejection = proxyRejection(resp, text);
+    if (rejection) {
+      logError(`LLM 代理拒绝 ${host} HTTP ${resp.status}(${ms}ms)——${rejection}`);
+      return { ok: false, latencyMs: ms, message: `代理拒绝(HTTP ${resp.status}):${rejection}` };
+    }
+    const detail = errorDetail(text);
+    logError(`LLM 可达但认证失败:${host} HTTP ${resp.status}(${ms}ms)${detail ? `——${detail}` : '——检查 API Key'}`);
+    return {
+      ok: false,
+      latencyMs: ms,
+      message: `认证失败(HTTP ${resp.status})——检查 API Key${detail ? `(上游:${detail})` : ''}`,
+    };
+  }
+  if (resp.status === 404) {
+    logError(`LLM 提问 404:${host}(${ms}ms)——Base URL 缺 /v1 或模型名 ${model} 不存在`);
+    return { ok: false, latencyMs: ms, message: `端点/模型不存在(404)——检查 Base URL 是否含 /v1 或模型名是否正确` };
+  }
+  if (resp.status === 429) {
+    logError(`LLM 限流:${host} HTTP 429(${ms}ms)`);
+    return { ok: false, latencyMs: ms, message: `限流(HTTP 429)——稍后重试` };
+  }
+  logError(`LLM 提问 HTTP ${resp.status}:${host}(${ms}ms)${text.slice(0, 120)}`);
+  return { ok: false, latencyMs: ms, message: `HTTP ${resp.status}:${text.slice(0, 80)}` };
 }

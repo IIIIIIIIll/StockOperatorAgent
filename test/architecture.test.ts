@@ -315,7 +315,7 @@ describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo
 //   settings.ts loadSettings / webSearch.defaultSearcher / deviceCollect.
 //   DEVICE_TDX_HOSTS / 08-28 S6 客户端 token 接线:webCollect.collectViaProxy /
 //   webYahooCollect.collectYahooViaProxy / webSearch.makeProxySearcher /
-//   llm.createLlm / log.makeReporter / settings.checkLlmReachability
+//   llm.createLlm / llm.probeLlmReachability / log.makeReporter
 //   (EXPO_PUBLIC_SOA_ACCESS_TOKEN)——env.ts 头注释同述)。其余任意读取 = 违规。
 // - 扫描面 = src/**/*.ts + app/**/*.{ts,tsx}(metro 图可达代码)。app/*.mjs 与
 //   app/lib/*.cjs(server.mjs / logs-server.cjs 等)是 Node-only 服务端基建,
@@ -595,5 +595,47 @@ describe('契约 15:归档记录形状由 FR8 自己定义(FR8×DP10 词表异�
     const hc = fs.readFileSync('app/lib/historyController.ts', 'utf8');
     expect(hc).toMatch(/stock_information:\s*report\.stock_information/);
     expect(hc).toMatch(/final_decision:\s*report\.final_decision/);
+  });
+});
+
+// ─── 契约 16:LLM 传输单点(FR11×DP6 的机制面)──────────────────────────
+// 2026-11-29:设置页曾自己实现第二套 chat/completions 传输(proxy 路径、X-SOA-Token
+// 门头、状态码分类),与 src/llm.ts 的 createLlm 各自维护 —— 改一处不提醒另一处。
+// 实现在 probeLlmReachability 搬进 DP6 之后单点;app 侧只能把探测函数当值收下。
+// 三条断言缺一不可:
+//   ① 负向:展示面/装配根不得再出现 '/llm-proxy' fetch —— 第二套传输的最小指纹;
+//   ② 负向:app/lib/settings.ts 不再导出探测/分类函数 —— 旧的第二住户;
+//   ③ 正向:装配根确实注入了探测函数 —— 否则 ①② 可静默空转(契约 9 的教训)。
+// 边界:本契约只钉“再长一套传输”;它不断言 FR11×DP6 那格消失 ——
+// 那格仍靠 app/lib/settings.ts → src/llm.ts 的纯函数 import 活着(待裁定)。
+describe('契约 16:LLM 传输单点(FR11×DP6)', () => {
+  const PRESENTATION = APP_TS.filter(
+    (f) => /^app\/(screens|components)\//.test(f) || f === 'app/App.tsx',
+  );
+
+  it('扫描面非空(防零文件静默全绿)', () => {
+    expect(PRESENTATION.length).toBeGreaterThan(5);
+  });
+
+  it("展示面与装配根不出现 '/llm-proxy' 字面量", () => {
+    const violations = PRESENTATION.filter((f) =>
+      /['\"`]\/llm-proxy/.test(stripComments(f).map((l) => l.text).join('\n')),
+    );
+    expect(violations, 'LLM 传输住在 DP6(src/llm.ts);面板再写一条就又是两套').toEqual([]);
+  });
+
+  it('app/lib/settings.ts 不再导出探测/分类函数', () => {
+    const text = stripComments('app/lib/settings.ts')
+      .map((l) => l.text)
+      .join('\n');
+    expect(text).not.toMatch(
+      /export\s+(async\s+)?function\s+(probeLlmReachability|classifyChatResponse|checkLlmReachability)/,
+    );
+  });
+
+  it('装配根注入探测函数(SettingsPanel 拿的是值)', () => {
+    const app = fs.readFileSync('app/App.tsx', 'utf8');
+    expect(app, 'App 必须从 src/llm.ts 取实现并当值注入').toMatch(/from '\.\.\/src\/llm\.ts'/);
+    expect(app).toMatch(/probeReachability=\{probeLlmReachability\}/);
   });
 });

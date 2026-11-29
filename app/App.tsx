@@ -22,6 +22,7 @@ import { marketInfo, MARKET_CHOICES, type Market } from '../src/market.ts';
 import { useAnalysis } from './hooks/useAnalysis';
 import { useDrawer } from './hooks/useDrawer';
 import { formatRunTime } from '../src/runHistory.ts';
+import { probeLlmReachability } from '../src/llm.ts';
 import type { PipelineEvent } from './lib/runner';
 import { capabilities } from './lib/capabilities';
 
@@ -363,7 +364,7 @@ function AppContent() {
                       <Text style={styles.sidebarClose}>✕</Text>
                     </Pressable>
                   </View>
-                  <SettingsPanel onSettingsChange={a.onSettingsChange} />
+                  <SettingsPanel onSettingsChange={a.onSettingsChange} probeReachability={probeLlmReachability} />
                 </>
               ) : (
                 <HistoryPanel

@@ -135,18 +135,42 @@ async function main() {
   await fillField('LLM Base URL', env.baseUrl);
   await fillField('LLM API Key', env.apiKey);
 
+  // 收键盘:三个字段填完后软键盘会盖住保存按钮 —— uiautomator 给的坐标不变,
+  // 于是 `input tap` 落在键盘上,「保存」根本没被点到。2026-11-29 实测踩到:
+  // 旧脚本在这种情况下仍然打印 ✓(它的断言只在「出现失败文案」时才报错)。
+  adb('shell', 'input', 'keyevent', '4');
+  await sleep(800);
+
   // 保存 = 落盘 + 可达性探测。按钮标签见 app/screens/SettingsPanel.tsx。
   await tapDesc('保存 LLM 配置');
-  await sleep(6000);
 
-  const after = dumpNodes();
-  const texts = after.map((n) => n.text ?? '').join('\n');
-  // 可达性结果文案里带「毫秒」或「失败/不可达」;失败要当场报,否则后面要等 20 分钟
-  // 的 E2E 才在报告里看到占位文本。
-  if (/不可达|失败|错误/.test(texts) && !/可达/.test(texts)) {
-    fail('可达性检测未通过', '看设备屏幕上的提示;Base URL/Key 是否对得上当前网络');
+  // 探测是真实计费调用(实测 2–15s)。等「有结论」,不再靠固定 6s 偷懒。
+  let texts = '';
+  let settled = false;
+  for (let i = 0; i < 30; i++) {
+    await sleep(1000);
+    texts = dumpNodes().map((n) => n.text ?? '').join('\n');
+    if (/LLM 可达|LLM 不可达/.test(texts)) {
+      settled = true;
+      break;
+    }
   }
-  ok('已保存(可达性检测未见失败)');
+
+  // 断言必须「看见了结论」才算过。只检查「没有失败文案」会把
+  // 「探测压根没跑」也变成绿灯 —— 旧版本正是如此。
+  if (!settled) {
+    const checking = /检测中|正在检测/.test(texts);
+    fail(
+      checking ? '可达性检测超时:30s 内没有结论' : '没有看到可达性结论(保存可能没被点到)',
+      '看设备屏幕:停在「检测中…」= 请求未返回;连结论行都没有 = 按钮没被点到',
+    );
+  }
+  if (/LLM 不可达/.test(texts)) {
+    const line = texts.split('\n').find((l) => /LLM 不可达/.test(l)) ?? '';
+    fail('可达性检测未通过', line.trim() || '看设备屏幕上的提示');
+  }
+  const reached = texts.split('\n').find((l) => /LLM 可达/.test(l)) ?? '';
+  ok(`已保存,可达性检测通过 —— ${reached.trim()}`);
 
   const persisted = adb('shell', 'run-as', PKG, 'ls', '/data/data/' + PKG + '/files').out;
   if (/soa-settings\.json/.test(persisted)) ok('设置文件已落盘');

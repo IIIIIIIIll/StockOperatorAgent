@@ -361,6 +361,11 @@ view model 只能给 X(FR9, DP9) 加格子 —— 它不可能让任何一个已
 修正后:**42/110 = 38.2%**,仍然 `tri=false`,最小阻塞核心 **一字不变**(`FR2+FR4+FR5+FR9+FR11`)。
 把 FR11 拆成两个子 FR 也没用:45/121 = 37.2%,核心不变,FR11 仍在里面。
 
+> **2026-11-29 修正(§12.32):** 上表 `FR11×DP6` 一行里“第二套 LLM 传输”这个**机制已不存在** ——
+> 探测实现搬到 `src/llm.ts`(DP6),面板改为收注入值。“可删”对“env 压过面板”那半边仍成立;
+> 整个格子的去留现在是一次**裁定**(只剩 `sanitizeLlmValue` / `llmBaseUrlError` 两个纯函数 import),
+> 不是代码改动。密度与核本次均未变。
+
 ### 11.3 配置路径上的真缺陷(与时序无关,全是静默错)
 
 | # | 缺陷 | 用户看到 | 实际 |
@@ -1771,6 +1776,71 @@ fs 后端有 load / 索引重建 / 汇总三条读正文的路径,IDB 一条。�
   格子消失了,两个模块仍未解耦。这就是「格子 ≠ 耦合」的最小样本。
 
 最终:`vitest run` **1262 passed**(1 skipped);`ad-matrix-gen` 未裁定 0/9。
+
+---
+
+### 12.32 传输收口:`FR11×DP6` 的**机制**搬进 DP6(33/99 不变,核不变)
+
+§12.22 拒绝的是 `FR6×DP11` 那条腿。这次动的是**另一条腿** `FR11×DP6`:
+`app/lib/settings.ts`(DP11)里那套自带传输的探测(`checkLlmReachability`)与
+`src/llm.ts`(DP6)的 `createLlm` 各自维护 proxy 路径、`X-SOA-Token` 门头与状态码分类。
+现在实现单点在 `src/llm.ts`:`probeLlmReachability(cfg: LlmConfig)`。
+
+| 项 | 变更前 | 变更后 |
+|---|---|---|
+| 探测实现 | `app/lib/settings.ts` 尾部 180 行 | `src/llm.ts`(DP6) |
+| 面板取法 | 直接 import 并调用 | `probeReachability` 由 `App.tsx` 当值注入 |
+| 第二套传输 | settings.ts 内 74 行 + 2 处 `fetch` | 0 处 |
+| `FR11×DP6` 格 | 有 | **仍有**(见下) |
+| 密度 / SCC | 33/99 · `{FR6,FR11}` | 33/99 · `{FR6,FR11}` |
+
+**格子没消失,机制消失了。** `app/lib/settings.ts` 仍值 import `src/llm.ts`
+(`sanitizeLlmValue`、`llmBaseUrlError`)—— 两个纯函数。按 R2 的既有裁定家族
+(`decodeEntities` / `fetchWithTimeout` / `fmtDate` → NOT-REAL),纯文本工具不构成
+决策依赖;但那是**一次裁定**,不是一次代码改动。用 `tools/ad-matrix.mts` 导出的
+`stronglyConnected` 实测(不是推断):
+
+```text
+R2W               33/99 = 33.3%   SCC = {FR6, FR11}
+删 FR6×DP11  →   32/99          SCC = <none>
+删 FR11×DP6  →   32/99          SCC = <none>
+```
+
+**§12.22 的理由不适用于这条腿。** 那条腿的致命点是「一半依赖落在构建时内联的
+`EXPO_PUBLIC_*` 里,import 图只看得到另一半」。这条腿没有这个问题:探测里的
+`EXPO_PUBLIC_SOA_ACCESS_TOKEN` 与 `createLlm` 里的那一处**本来就是同一读法**,
+注入后只是少一处副本。§12.22 只否决了 `FR6×DP11`,而「核心只能停在 `{FR6,FR11}`」
+被当成对两条腿都成立 —— 本次实测说明那是**只对一条腿成立**。
+
+**新增契约 16 防回归**:`app/screens|components|App.tsx` 不得出现 `/llm-proxy`
+字面量;`app/lib/settings.ts` 不得导出探测/分类函数;装配根必须真的注入。
+前两条负向、第三条正向 —— 否则前两条可静默空转(契约 9 的教训)。
+
+**没有合并的东西(如实留着):** 探测走 `POST /llm-proxy/chat/completions` 并把
+`base` 放 body;`createLlm` 走 `X-LLM-Base` + `/llm-proxy/v1`。代理两种都收
+(`app/lib/proxies.cjs:271`)。所以这是**同一实现单点**,不是**同一调用口径**;
+合并口径会改线上协议,不在本次范围。
+
+**验收:** `npm run typecheck` 双 tsconfig 通过;`vitest` **1266 passed**(1 skipped);
+`ad-matrix-gen` 未裁定 0/9。六个并行只读审查(parity / react / contracts /
+test-strength / missed / copy)全为 PASS-WITH-NOTES;采纳的修改是:404 日志改用净化后的
+`model`、`classifyChatResponse` 收 `model: string`、prop 类型改 `typeof probeLlmReachability`、
+注入点补 `try/catch`(否则实现可换时永远停在 `checking`)、base-url 文案收成一个常量。
+
+**双平台实跑(不是单测):**
+
+| 平台 | 路径 | 实测 |
+|---|---|---|
+| web | 重打 `expo export` → CDP 真实点击「保存」 | 回环地址 → `代理拒绝(HTTP 403)`(SSRF 门);`example.com` → `HTTP 405` + 上游 HTML 截断。9/9 断言过,二次保存结果不同(连着两次真的发请求了) |
+| Android | 重打 release APK → 安装 → `android-settings-seed.mjs` | `✓ LLM 可达(2000ms,回复:「pong …」)` —— 真端点、真补全 |
+
+平台差异也一起覆盖了:web 走 `/llm-proxy`(server.mjs 有代理),Android 的 `fetch('/llm-proxy/...')`
+在 RN 上直接抛 → 走直连回退。
+
+**顺手修的一个假绿:** `tools/android-settings-seed.mjs` 原先只在「出现失败文案」时报错,
+于是「压根没跑」也打印 ✓ —— 2026-11-29 实测就命中了(软键盘盖住保存按钮,
+`input tap` 落在键盘上,保存从未触发)。现在:填完先 `keyevent 4` 收键盘;
+断言改为必顶「看见 `LLM 可达` / `LLM 不可达`」,并打印命中的那一行。
 
 
 

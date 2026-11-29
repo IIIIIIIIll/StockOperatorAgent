@@ -2,11 +2,18 @@
 // 上游错误体透传。2026-11-04 实证:代理 SSRF 拒绝曾与 key 错误合流成
 // 「认证失败 —— 检查 API Key」,用户无法区分「key 错」和「请求没发出去」。
 import { describe, expect, it } from 'vitest';
-import { checkLlmReachability, classifyChatResponse } from '../app/lib/settings.ts';
-import { defaultSettings, llmBaseUrlError, toLlmConfig, type KeysState } from '../app/lib/settings.ts';
-import { sanitizeLlmValue } from '../src/llm.ts';
+import {
+  classifyChatResponse,
+  llmBaseUrlError,
+  probeLlmReachability,
+  sanitizeLlmValue,
+  type LlmConfig,
+} from '../src/llm.ts';
+import { defaultSettings, toLlmConfig, type KeysState } from '../app/lib/settings.ts';
 
 const KEYS: KeysState = { ...defaultSettings().keys, llmApiKey: 'sk-test', llmModel: 'deepseek-v4.1-flash', llmBaseUrl: 'https://ark.example.com/api/v3' };
+// 探测现在收 DP6 自己的配置类型（2026-11-29：实现从 app/lib/settings.ts 搬到 src/llm.ts）
+const CFG: LlmConfig = toLlmConfig(KEYS);
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -23,7 +30,7 @@ describe('llmBaseUrlError(CR-37)', () => {
     expect(llmBaseUrlError('   ')).toBeNull();
   });
 
-  it('checkLlmReachability 缺 scheme → 直接失败,不发请求', async () => {
+  it('probeLlmReachability 缺 scheme → 直接失败,不发请求', async () => {
     let called = 0;
     const orig = globalThis.fetch;
     globalThis.fetch = (async () => {
@@ -31,7 +38,7 @@ describe('llmBaseUrlError(CR-37)', () => {
       return json(200, { choices: [{ message: { content: 'pong' } }] });
     }) as typeof fetch;
     try {
-      const r = await checkLlmReachability({ ...KEYS, llmBaseUrl: 'api.deepseek.com/v1' });
+      const r = await probeLlmReachability({ ...CFG, baseUrl: 'api.deepseek.com/v1' });
       expect(r.ok).toBe(false);
       expect(r.message).toContain('http://');
       expect(called).toBe(0);
@@ -67,7 +74,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
     const r = await classifyChatResponse(
       json(403, { error: 'LLM 代理目标被拒:仅允许公网 host(拒绝内网/环回地址)' }, { 'x-soa-proxy-reject': '1' }),
       'ark.example.com',
-      KEYS,
+      CFG.model,
       7,
     );
     expect(r.ok).toBe(false);
@@ -82,7 +89,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
     const r = await classifyChatResponse(
       json(401, { error: 'Unauthorized' }),
       'ark.example.com',
-      KEYS,
+      CFG.model,
       31,
     );
     expect(r.ok).toBe(false);
@@ -97,7 +104,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
         error: { code: 'AuthenticationError', message: 'The API key format is incorrect.', type: 'Unauthorized' },
       }),
       'ark.example.com',
-      KEYS,
+      CFG.model,
       72,
     );
     expect(r.ok).toBe(false);
@@ -110,7 +117,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
     const r = await classifyChatResponse(
       new Response('Forbidden by edge policy', { status: 403 }),
       'ark.example.com',
-      KEYS,
+      CFG.model,
       10,
     );
     expect(r.ok).toBe(false);
@@ -122,7 +129,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
     const r = await classifyChatResponse(
       json(200, { choices: [{ message: { content: '  pong  ' } }] }),
       'ark.example.com',
-      KEYS,
+      CFG.model,
       88,
     );
     expect(r.ok).toBe(true);
@@ -130,7 +137,7 @@ describe('classifyChatResponse · 401/403 分流', () => {
   });
 });
 
-describe('checkLlmReachability · 请求头净化(R-04)', () => {
+describe('probeLlmReachability · 请求头净化(R-04)', () => {
   // 脏值 = 粘贴带入的 NUL/控制字符 + 首尾空白(安卓实测 11-04:逐字节进 header →
   // undici/OkHttp 拒收,UI 却报「不可达/路径不存在」)。
   const dirty: KeysState = {
@@ -139,6 +146,9 @@ describe('checkLlmReachability · 请求头净化(R-04)', () => {
     llmModel: ' deepseek-v4.1-flash\u007F ',
     llmBaseUrl: `\u0000${KEYS.llmBaseUrl}\u0000`,
   };
+  // 同一组脏值，按 DP6 的配置类型传入 —— 探测自己必须再净化一遍，
+  // 不能只靠上游 toLlmConfig（口径：任何调用方的脏值都不得进请求头）。
+  const DIRTY_CFG: LlmConfig = { apiKey: dirty.llmApiKey, model: dirty.llmModel, baseUrl: dirty.llmBaseUrl };
 
   async function withFetch<T>(
     impl: (url: string, init?: RequestInit) => Promise<Response>,
@@ -164,7 +174,7 @@ describe('checkLlmReachability · 请求头净化(R-04)', () => {
         });
         return json(200, { choices: [{ message: { content: 'pong' } }] });
       },
-      () => checkLlmReachability(dirty),
+      () => probeLlmReachability(DIRTY_CFG),
     );
     expect(r.ok).toBe(true);
     expect(seen).toHaveLength(1);
@@ -188,7 +198,7 @@ describe('checkLlmReachability · 请求头净化(R-04)', () => {
         }
         return json(200, { choices: [{ message: { content: 'pong' } }] });
       },
-      () => checkLlmReachability(dirty),
+      () => probeLlmReachability(DIRTY_CFG),
     );
     expect(r.ok).toBe(true);
     expect(seen).toHaveLength(2);

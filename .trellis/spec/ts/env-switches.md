@@ -63,6 +63,7 @@ RN 沙盒 + Node),新增日志调用一律经它,禁第二出口(契约 7 防 li
 + trim)。Android 实测(2026-11-04):Base URL 尾部夹一个粘贴带入的 NUL
 (`\u0000`)时,路径/模型/key 全对但 undici 回 400、OkHttp 回 404 —— 日志和 UI
 都指向「路径或模型不存在」,用户无从自行诊断。净化入口四处:`createLlm`、
-`toLlmConfig`、`checkLlmReachability`、`saveSettings`(落盘前 —— 否则下次启动
-读回仍带毒)。同轮旁证:方舟 coding 套餐的模型只挂在 `/api/coding/v3` 上,
+`toLlmConfig`、`probeLlmReachability`、`saveSettings`(落盘前 —— 否则下次启动
+读回仍带毒)。`probeLlmReachability` 2026-11-29 从 `app/lib/settings.ts` 搬到
+`src/llm.ts`(第二套 LLM 传输收口到 DP6)。同轮旁证:方舟 coding 套餐的模型只挂在 `/api/coding/v3` 上,
 拿 `/api/v3` 打会回 `InvalidEndpointOrModel.NotFound`(404),不是配置写错。

@@ -4,19 +4,23 @@
 import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
-  checkLlmReachability,
   clampWebSearchCalls,
   commitSettings,
   loadSettings,
   missingLlmKeys,
-  type ReachabilityResult,
+  toLlmConfig,
   type SettingsState,
   cleartextHint,
 } from '../lib/settings';
+import type { ReachabilityResult, probeLlmReachability } from '../../src/llm.ts';
 import { useTheme, type Theme } from '../theme';
 
 interface Props {
   onSettingsChange: (s: SettingsState) => void;
+  /** LLM 可达性探测 —— 实现住在 DP6(src/llm.ts),本屏幕只把结果画出来。
+   *  由装配根(App.tsx)注入:设置面拿到的是一个「值」,不是一次自己发的请求。
+   *  类型直接取实现签名(typeof):实现日后加参数时这里会跟着变,不用手抄。 */
+  probeReachability: typeof probeLlmReachability;
 }
 
 const SWITCH_ROWS: Array<{ key: keyof SettingsState['switches']; label: string; group: 'master' | 'capability' }> = [
@@ -37,7 +41,7 @@ const CAP_ROWS: Array<{ key: keyof SettingsState['caps']; label: string }> = [
   { key: 'fetchMax', label: '亿信抓取(FETCH)调用上限' },
 ];
 
-export default function SettingsPanel({ onSettingsChange }: Props) {
+export default function SettingsPanel({ onSettingsChange, probeReachability }: Props) {
   const theme = useTheme();
   const styles = makeStyles(theme);
   const [settings, setSettings] = React.useState<SettingsState>(() => loadSettings());
@@ -45,7 +49,7 @@ export default function SettingsPanel({ onSettingsChange }: Props) {
   // 数字输入框的本地草稿串（input 只改这里，失焦时 commitCap 才夹值提交）
   const [capDrafts, setCapDrafts] = React.useState<Partial<Record<keyof SettingsState['caps'], string>>>({});
 
-  // 卸载守卫 + 请求序号:checkLlmReachability 完成回调落地前,若组件已卸载或
+  // 卸载守卫 + 请求序号:probeReachability 完成回调落地前,若组件已卸载或
   // 已有更新的检查/配置变更,则丢弃结果,防止过期 promise 覆盖新状态。
   const mountedRef = React.useRef(true);
   const seqRef = React.useRef(0);
@@ -98,7 +102,13 @@ export default function SettingsPanel({ onSettingsChange }: Props) {
     }
     const seq = ++seqRef.current; // 本次检测的请求序号(新检查/新配置会使其过期)
     setReach('checking');
-    const result = await checkLlmReachability(settings.keys);
+    let result: ReachabilityResult;
+    try {
+      result = await probeReachability(toLlmConfig(settings.keys));
+    } catch (err) {
+      // 注入点允许抛(实现可换):不能把异常吞掉后永远停在 'checking'。
+      result = { ok: false, latencyMs: 0, message: err instanceof Error ? err.message : String(err) };
+    }
     if (!mountedRef.current || seq !== seqRef.current) return; // 已卸载或已有更新的检查 → 丢弃过期结果
     // S8-6:安卓发布版禁明文 http,失败时只有裸 Network request failed —— 补一句
     // 能指向原因/出路的提示(桌面与 iOS 不受影响,helper 内部按平台短路)。

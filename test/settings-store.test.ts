@@ -9,7 +9,8 @@ import {
   type RnFileSystem,
   type SettingsStorageLike,
 } from '../app/lib/settingsStore.ts';
-import { defaultSettings } from '../app/lib/settings.ts';
+import { defaultSettings, toLlmConfig } from '../app/lib/settings.ts';
+import { probeLlmReachability } from '../src/llm.ts';
 
 // ─── fake 后端 ─────────────────────────────────────────────────────────────
 
@@ -242,7 +243,6 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
   });
 
   it('F19:代理回 HTML(纯静态托管)→ 回退直连;代理回 JSON 404(上游真实应答)→ classify 不误判', async () => {
-    const { checkLlmReachability } = await import('../app/lib/settings.ts');
     const keys = defaultSettings().keys;
     keys.llmApiKey = 'k';
     keys.llmModel = 'm';
@@ -257,7 +257,7 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
       }),
     );
     vi.stubGlobal('fetch', fetch1);
-    const r1 = await checkLlmReachability(keys);
+    const r1 = await probeLlmReachability(toLlmConfig(keys));
     expect(r1.ok).toBe(false);
     expect(r1.message).toContain('404');
     expect(fetch1).toHaveBeenCalledTimes(1); // JSON = 代理产物 → 不回退
@@ -274,14 +274,13 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
       throw new Error('fetch failed'); // Node 标准 fetch 失败文案(含 'fetch' → 浏览器失败提示)
     });
     vi.stubGlobal('fetch', fetch2);
-    const r2 = await checkLlmReachability(keys);
+    const r2 = await probeLlmReachability(toLlmConfig(keys));
     expect(r2.ok).toBe(false);
     expect(r2.message).toContain('浏览器请求失败');
     expect(fetch2).toHaveBeenCalledTimes(2); // 代理 1 次 + 直连 1 次(回退发生)
   });
 
   it('S6:EXPO_PUBLIC_SOA_ACCESS_TOKEN 已设 → /llm-proxy 探测带 X-SOA-Token;Authorization 仍为 LLM key', async () => {
-    const { checkLlmReachability } = await import('../app/lib/settings.ts');
     const keys = defaultSettings().keys;
     keys.llmApiKey = 'llm-key';
     keys.llmModel = 'm';
@@ -303,7 +302,7 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
     const old = process.env.EXPO_PUBLIC_SOA_ACCESS_TOKEN;
     try {
       process.env.EXPO_PUBLIC_SOA_ACCESS_TOKEN = 'sekrit';
-      const r = await checkLlmReachability(keys);
+      const r = await probeLlmReachability(toLlmConfig(keys));
       expect(r.ok).toBe(true);
       expect(fetch1).toHaveBeenCalledTimes(1); // JSON = 代理产物 → 不回退直连
     } finally {

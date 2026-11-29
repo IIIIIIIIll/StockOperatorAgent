@@ -28,7 +28,7 @@ const { SEC_HEADERS } = require('./sec-headers.cjs');
 
 /** R-27:代理「自身拒绝」的标记头。上游 LLM 的 401 也常用 `{error:"..."}` 形状,
  *  客户端只按 body 形状判别会把上游认证失败误标成「代理拒绝」并丢掉检查 API Key
- *  的提示 —— 因此代理自己的拒绝一律带此头,客户端(settings.ts
+ *  的提示 —— 因此代理自己的拒绝一律带此头,客户端(src/llm.ts
  *  classifyChatResponse)只认这个头。 */
 const PROXY_REJECT_HEADER = 'x-soa-proxy-reject';
 
