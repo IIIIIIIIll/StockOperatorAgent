@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '../src/store-memory.ts';
 import type { StoreLike } from '../src/store.ts';
 import { setYahooStore, applyYahooCollectedToStore, type YahooCollectedPayload } from '../src/yahoo/applyYahooCollectedToStore.ts';
-import { parseYahooAnnualReports } from '../src/yahoo/composeYahooReports.ts';
-import { yahooAnnualKey } from '../src/metaKeys.ts';
+import { encodeMeta, yahooAnnualKey } from '../src/metaKeys.ts';
+import { readCapitalStructure, readOverviewStale, readYahooAnnualRows, readYahooProfile } from '../src/storeInputs.ts';
 import { collectYahooForDevice, collectYahooPayload, obtainA3, getCachedA3, invalidateA3Cache } from '../src/yahoo/deviceYahooCollect.ts';
 import { YahooClient, YAHOO_REQUEST_TIMEOUT_MS } from '../src/yahoo/yahooClient.ts';
 import { collectYahooViaProxy } from '../src/yahoo/webYahooCollect.ts';
@@ -299,12 +299,13 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
     expect(bars[0].volume).toBe(12_345_678); // volume 原样股数
     expect(store.getPerformanceReports('0700.HK')).toHaveLength(2);
     // 公司画像/股本写入 hk/us 专属 meta 键（DataScreen 与 pipeline 块 1.5 读）
-    const profileMeta = JSON.parse(store.getMeta('yahoo-profile:0700.HK') ?? 'null') as Record<string, unknown> | null;
+    // 2026-11-28 起这些键存的是信封 {v,data} —— 测试走读取面，不自己拆信封。
+    const profileMeta = readYahooProfile(store, '0700.HK');
     expect(profileMeta?.industry).toBe('Internet Content & Information');
     expect(profileMeta?.targetMeanPrice).toBe(641.12);
     expect(profileMeta?.recommendationKey).toBe('strong_buy');
     // HK 分母 = 已发行股份（sharesOutstanding）：capital.liutongguben 与 zongguben 同值
-    expect(JSON.parse(store.getMeta('yahoo-capital:0700.HK') ?? 'null')).toEqual({
+    expect(readCapitalStructure(store, '0700.HK')).toEqual({
       zongguben: 9_300_000_000,
       liutongguben: 9_300_000_000,
     });
@@ -459,7 +460,7 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
     // 的 PK 上相撞），季度行仍按 report_date 去重入库。
     const stored = store.getPerformanceReports('0700.HK');
     expect(stored.map((r) => r.report_date)).toEqual(['20251231', '20260630']);
-    expect(parseYahooAnnualReports(store.getMeta(yahooAnnualKey('0700.HK'))).map((r) => r.report_date)).toEqual([
+    expect(readYahooAnnualRows(store, '0700.HK').map((r) => r.report_date)).toEqual([
       '20241231',
       '20251231',
     ]);
@@ -472,7 +473,7 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
     // 盘上已有两期更早的年度行(模拟上一轮采集存下的)
     store.setMeta(
       yahooAnnualKey('0700.HK'),
-      JSON.stringify([
+      encodeMeta([
         { report_date: '20231231', fields: { period_kind: 'FY', revenue: 1 } },
         { report_date: '20241231', fields: { period_kind: 'FY', revenue: 2 } },
       ]),
@@ -489,7 +490,7 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
       capital: { zongguben: 9_300_000_000, liutongguben: 9_000_000_000 },
     };
     applyYahooCollectedToStore(store, payload, 'hk');
-    expect(parseYahooAnnualReports(store.getMeta(yahooAnnualKey('0700.HK'))).map((r) => r.report_date)).toEqual([
+    expect(readYahooAnnualRows(store, '0700.HK').map((r) => r.report_date)).toEqual([
       '20231231',
       '20241231',
       '20251231',
@@ -500,7 +501,7 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
     const store = new InMemoryStore();
     store.setMeta(
       yahooAnnualKey('0700.HK'),
-      JSON.stringify([{ report_date: '20251231', fields: { period_kind: 'FY', revenue: 1 } }]),
+      encodeMeta([{ report_date: '20251231', fields: { period_kind: 'FY', revenue: 1 } }]),
     );
     applyYahooCollectedToStore(
       store,
@@ -516,7 +517,7 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
       },
       'hk',
     );
-    const rows = parseYahooAnnualReports(store.getMeta(yahooAnnualKey('0700.HK')));
+    const rows = readYahooAnnualRows(store, '0700.HK');
     expect(rows).toHaveLength(1);
     expect(rows[0]!.fields.revenue).toBe(999);
   });
@@ -1034,7 +1035,7 @@ describe('applyYahooCollectedToStore B3:字段级合并(降级不覆盖既有好
       'hk',
       new Date('2026-09-01T02:00:00Z'),
     );
-    const stale = JSON.parse(store.getMeta('overview-stale:0700.HK') ?? '{}') as Record<string, string>;
+    const stale = readOverviewStale(store, '0700.HK');
     expect(stale.latest_price).toBe('2026-08-21');
     expect(stale.volume).toBe('2026-08-21');
     // 本次提供了有效值的槽不算陈旧

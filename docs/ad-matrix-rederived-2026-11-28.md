@@ -1498,6 +1498,55 @@ DP7 原串搬运、DP3 解析。这一轮把 11 个 meta 键逐个数了一遍(�
 - `overview-stale` 的降级测试从 `stock-numbers.test.ts` 移到了 `store-inputs.test.ts`;
   `computeStockNumbers` 侧只留「类型值原样透传」。两边都不重复测同一件事。
 
+### 12.26 schema 版本:信封 `{v,data}` —— 拒读比猜读安全
+
+12.25 留的那条「四个 blob 仍无 schema 版本」已补。写器与读器的唯一改动:
+
+```text
+写: encodeMeta(value)  →  '{"v":1,"data":…}'
+读: decodeMeta(raw)    →  ok(版本≤1) | legacy(无 v) | future(v>1) | corrupt | empty
+```
+
+三条规则,以及它们各自防的事:
+
+1. **有 `v` 且 `v ≤ META_SCHEMA_VERSION`** → 拆信封交形状解析器。版本号不参与解析,
+   只用于判定「本端认不认得」。
+2. **无 `v`** → 旧版裸载荷,**原串透传**。存量库不需要迁移脚本;下一次写入自动升级。
+   (数组不会被误认为信封 —— `annual` 本身就是数组,信封只认「非数组对象且带 `v`」。)
+3. **`v` 高于本端** → `future`,**不给负载**。这是整套东西存在的理由:旧客户端读到新
+   形状时,旧行为是 `JSON.parse` + `as` → 字段全 `undefined` → 静默错数。现在它交出
+   `null` / `[]` / `{}`,屏幕上的降级路径接管。
+
+坏 JSON 与「有 `v` 没 `data`」都归 `corrupt` —— 同样不给负载。
+
+#### 放哪儿、为什么不新建模块
+
+编解码器放 `src/metaKeys.ts`:`metaKeys` 在 DP7、两侧都已 import,分类不变、**不新增
+跨 DP 边**(矩阵实测与 HEAD 逐行相同)。新建 `src/metaSchema.ts` 要么落成无主叶子
+(还要改 `ad-matrix-gen` 的 LEAVES),要么得另开一课 —— 收益为零。
+
+键名与载荷方案本来就是同一个「存储方案」决策,分两个文件反而是 12.11 说的「双籍」。
+
+#### 验收
+
+- `test/meta-schema.test.ts`(11 例):信封成形、数组/`null` 也成信封、旧版裸载荷透传、
+  `v:99` 拒读、坏信封归 `corrupt`、数组不被当信封。
+- `test/store-inputs.test.ts` 加三例:信封与裸载荷**读出一样**(存量兼容)、
+  `v:99` 时三个读取器分别交 `null` / `[]` / `{}`。
+- `test/yahoo-collect.test.ts` 的 5 处改为**走读取面**而不是自己 `JSON.parse` meta ——
+  测试不再重复存储格式,写器格式变了只改一处。
+- `vitest run` **1245 passed**(98 文件,1 skipped);`npm run typecheck` 双 tsconfig 通过;
+  `ad-matrix-gen` 与 HEAD 逐行相同。
+
+#### 仍空着的
+
+- **归档正文没有信封**(`parseAnalysisRun` / `isOpinionList` 自带校验),本轮不动 ——
+  它是索引+正文两套读取路径,单独一轮再议会更安全。
+- **无降级路径**:写入端若回退到旧版本代码,新信封会被旧读器当成「无 v」→ 报 `corrupt`
+  (不会错读,但会全丢)。这是可接受的:旧代码本来也读不懂新形状。
+- **升级流程未自动化**:提升 `META_SCHEMA_VERSION` 时需自己写一次迁移(读 `legacy` 旧值 →
+  重新 `encodeMeta`)。现在 DP7 是唯一该动的地方。
+
 
 
 

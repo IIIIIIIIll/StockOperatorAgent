@@ -16,6 +16,7 @@ import {
   DEMO_TICKER,
   demoDataKey,
   f10Key,
+  metaPayloadJson,
   overviewStaleKey,
   unadjustedKey,
   yahooAnnualKey,
@@ -62,7 +63,7 @@ export function readUnadjustedReason(store: StoreLike, ticker: string): string {
 }
 
 export function readOverviewStale(store: StoreLike, ticker: string): Record<string, string> {
-  const json = store.getMeta(overviewStaleKey(ticker));
+  const json = metaPayloadJson(store.getMeta(overviewStaleKey(ticker)));
   if (!json) return {};
   try {
     const raw: unknown = JSON.parse(json);
@@ -80,13 +81,13 @@ export function readOverviewStale(store: StoreLike, ticker: string): Record<stri
 /** yahoo-profile: 原串 → `YahooProfile`(损坏/缺失 → null)。形状定义在 DP3,
  *  但**解析时机**在 DP7:消费者拿到的是对象。 */
 export function readYahooProfile(store: StoreLike, ticker: string): YahooProfile | null {
-  return parseYahooProfile(store.getMeta(yahooProfileKey(ticker)));
+  return parseYahooProfile(metaPayloadJson(store.getMeta(yahooProfileKey(ticker))));
 }
 
 /** yahoo-annual: 原串 → 年度行。与 `applyCollected` 写入时合并用的是**同一个**
  *  解析器(2026-11-28:之前两份独立实现校验同一组字段)。 */
 export function readYahooAnnualRows(store: StoreLike, ticker: string): PerformanceReport[] {
-  return parseYahooAnnualReports(store.getMeta(yahooAnnualKey(ticker)));
+  return parseYahooAnnualReports(metaPayloadJson(store.getMeta(yahooAnnualKey(ticker))));
 }
 
 export function readDemoDataText(store: StoreLike, ticker: string): string {
@@ -98,15 +99,6 @@ export function isDemoData(store: StoreLike, ticker: string): boolean {
   return Boolean(store.getMeta(demoDataKey(ticker)));
 }
 
-export function readYahooProfileJson(store: StoreLike, ticker: string): string | null {
-  return store.getMeta(yahooProfileKey(ticker));
-}
-
-export function readYahooAnnualJson(store: StoreLike, ticker: string): string | null {
-  return store.getMeta(yahooAnnualKey(ticker));
-}
-
-/** F10 文本:该票无 F10 且是 demo 票时回退内置 `demo:f10` 键。 */
 export function readF10Text(store: StoreLike, ticker: string): string {
   return store.getMeta(f10Key(ticker)) ?? (ticker === DEMO_TICKER ? (store.getMeta(DEMO_F10_KEY) ?? '') : '');
 }
@@ -119,5 +111,5 @@ export function readCapitalStructure(
 ): ReturnType<typeof parseCapitalStructure> {
   const text = store.getMeta(capitalKey(ticker));
   if (text) return parseCapitalStructure(text);
-  return parseYahooCapital(store.getMeta(yahooCapitalKey(ticker)));
+  return parseYahooCapital(metaPayloadJson(store.getMeta(yahooCapitalKey(ticker))));
 }

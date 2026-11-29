@@ -27,11 +27,11 @@ import type { YahooProfile } from './yahoo/composeYahooProfile.ts';
 import type { WebCollectResult } from './webCollect.ts';
 import { marketSessionClosed, marketToday } from './gates.ts';
 import { parseCapitalStructure, parseFinanceIndicatorsAllTables } from './f10.ts';
-import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
 import { composeReports } from './reports.ts';
 import {
-  capitalKey, demoDataKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
+  capitalKey, demoDataKey, encodeMeta, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
 } from './metaKeys.ts';
+import { readYahooAnnualRows } from './storeInputs.ts';
 
 /** 两链共有的输入(顺序/去重/幂等全部由 store 实现负责)。 */
 interface ApplyInputBase {
@@ -235,7 +235,7 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
   // 与 unadjusted: 同约定(StoreLike 无 deleteMeta,空串即无标记)。
   store.setMeta(
     overviewStaleKey(input.ticker),
-    Object.keys(merged.stale).length ? JSON.stringify(merged.stale) : '',
+    Object.keys(merged.stale).length ? encodeMeta(merged.stale) : '',
   );
   // 业绩报告:季度行 → performance_reports(report_date PK 幂等);年度行 →
   // yahoo-annual: meta(港股 Q4 与 FY 同为 12-31、美股 FY 末日同为 Q4 末日,
@@ -260,23 +260,23 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
       // P2(评审 2026-11-21):与**既有**年度行按 report_date 合并,别整段替换 ——
       // quoteSummary 的年度模块是固定 ~4 期窗口,一次截断的 200 响应会把更早的
       // FY 行永久抹掉,而 pipeline 的年度财务块正要读它们。
-      for (const old of parseYahooAnnualReports(store.getMeta(yahooAnnualKey(input.ticker)))) {
+      for (const old of readYahooAnnualRows(store, input.ticker)) {
         byDate.set(old.report_date, old);
       }
       for (const r of annual) byDate.set(r.report_date, r);
       store.setMeta(
         yahooAnnualKey(input.ticker),
-        JSON.stringify([...byDate.values()].sort((a, b) => a.report_date.localeCompare(b.report_date))),
+        encodeMeta([...byDate.values()].sort((a, b) => a.report_date.localeCompare(b.report_date))),
       );
     }
   }
   // 公司画像/股本写入 meta(hk/us 自己的键,与 CN 的 capital:/f10: 不混用):
   // 画像降级(null)→ 不覆盖既有画像;股本全 NaN 同样不覆盖。
   if (input.profile) {
-    store.setMeta(yahooProfileKey(input.ticker), JSON.stringify(input.profile));
+    store.setMeta(yahooProfileKey(input.ticker), encodeMeta(input.profile));
   }
   if (Number.isFinite(input.capital.zongguben) || Number.isFinite(input.capital.liutongguben)) {
-    store.setMeta(yahooCapitalKey(input.ticker), JSON.stringify(input.capital));
+    store.setMeta(yahooCapitalKey(input.ticker), encodeMeta(input.capital));
   }
   // 前复权降级标记(§8.1):有原因 → 写键;已复权 → 写空串清掉旧标记
   // (StoreLike 无 deleteMeta,空串即"无标记",pipeline 侧按 falsy 判定)。

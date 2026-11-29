@@ -5,7 +5,7 @@
 // 坏 JSON / 错形状 / 缺键 一律退到安全值,绝不抛,也绝不伪造。
 import { describe, expect, it } from 'vitest';
 import { Store } from '../src/store.ts';
-import { overviewStaleKey, yahooAnnualKey, yahooProfileKey } from '../src/metaKeys.ts';
+import { encodeMeta, overviewStaleKey, yahooAnnualKey, yahooProfileKey } from '../src/metaKeys.ts';
 import {
   readOverviewStale,
   readStockInputs,
@@ -104,5 +104,23 @@ describe('readStockInputs:出口是类型值,不是原串', () => {
     expect(inputs.yahooProfile).toBeNull();
     expect(inputs.annualReports).toEqual([]);
     expect(inputs.overviewStale).toEqual({});
+  });
+
+  it('信封与旧版裸载荷读出来一样(存量不用迁移)', () => {
+    const legacy = new Store();
+    legacy.setMeta(overviewStaleKey(T), '{"volume":"2026-08-21"}');
+    const wrapped = new Store();
+    wrapped.setMeta(overviewStaleKey(T), encodeMeta({ volume: '2026-08-21' }));
+    expect(readOverviewStale(wrapped, T)).toEqual(readOverviewStale(legacy, T));
+  });
+
+  it('版本高于本端 → 拒读(null / [] / {}),不把新形状当旧形状解', () => {
+    const s = new Store();
+    s.setMeta(yahooProfileKey(T), '{"v":99,"data":{"industry":"Banks"}}');
+    s.setMeta(yahooAnnualKey(T), '{"v":99,"data":[{"report_date":"20241231","fields":{}}]}');
+    s.setMeta(overviewStaleKey(T), '{"v":99,"data":{"volume":"2026-08-21"}}');
+    expect(readYahooProfile(s, T)).toBeNull();
+    expect(readYahooAnnualRows(s, T)).toEqual([]);
+    expect(readOverviewStale(s, T)).toEqual({});
   });
 });

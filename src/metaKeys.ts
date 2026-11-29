@@ -63,3 +63,59 @@ export const RUN_HISTORY_MIGRATED_KEY = 'soa:runs-migrated';
 
 /** 演示股票代码(与 app/data/demo.json 的 ticker 一致的约定)。 */
 export const DEMO_TICKER = '600036';
+
+// ─── meta 载荷信封(2026-11-28,§12.26)────────────────────────────────
+//
+// 四个 JSON blob(yahoo-capital / -profile / -annual / overview-stale)一直裸存。
+// 后果:改形状时区分不了「旧值」与「坏值」—— 两者都走 `JSON.parse` + `as`,
+// 失败一律 null,没人知道到底发生了什么。
+//
+// 信封把版本随值一起存: `{"v":1,"data":…}`。于是读取端只有三种结果,
+// 而不是「能解」与「不能解」两种:
+//   · v ≤ 本端 → 正常读; · v > 本端 → **拒读**(不假装旧形状还是新形状);
+//   · 无 v    → 旧版裸载荷,照旧解(存量不需要迁移脚本)。
+//
+// 放这里而不是新模块的原因:键名 + 载荷方案是同一个「存储方案」决策,且本文件
+// 已在 DP7、已被两侧 import —— 不新增一条跨 DP 边。
+
+export const META_SCHEMA_VERSION = 1;
+
+/** 写入端唯一入口:把值包成信封。 */
+export const encodeMeta = (value: unknown): string =>
+  JSON.stringify({ v: META_SCHEMA_VERSION, data: value });
+
+/** 解码结果 —— 四个 blob 的读取器**只**需要区分这四种。
+ *  `json` 是负载的 JSON 文本(信封已拆、旧版原样),交给形状解析器;
+ *  `future` / `corrupt` / `empty` 一律没有 json:读不到就是读不到,不猜。 */
+export type MetaPayload =
+  | { kind: 'ok'; json: string; version: number }
+  | { kind: 'legacy'; json: string }
+  | { kind: 'future'; version: number }
+  | { kind: 'corrupt' }
+  | { kind: 'empty' };
+
+export function decodeMeta(raw: string | null | undefined): MetaPayload {
+  if (typeof raw !== 'string' || raw.trim() === '') return { kind: 'empty' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { kind: 'corrupt' };
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'v' in parsed) {
+    const env = parsed as { v?: unknown; data?: unknown };
+    if (typeof env.v !== 'number' || !('data' in env)) return { kind: 'corrupt' };
+    if (env.v > META_SCHEMA_VERSION) return { kind: 'future', version: env.v };
+    return { kind: 'ok', json: JSON.stringify(env.data), version: env.v };
+  }
+  // 无 v 键 ⇒ 2026-11-28 前写入的裸载荷。数组与对象都走这条路(annual 是数组)。
+  return { kind: 'legacy', json: raw };
+}
+
+/** 读取端的便利封装:有负载就返回其 JSON 文本,否则 null。
+ *  `future` 与 `corrupt` 在**读**这一侧同义 —— 都是「本端读不懂」;需要区分时
+ *  用 `decodeMeta`(诊断/迁移工具)。 */
+export function metaPayloadJson(raw: string | null | undefined): string | null {
+  const p = decodeMeta(raw);
+  return p.kind === 'ok' || p.kind === 'legacy' ? p.json : null;
+}
