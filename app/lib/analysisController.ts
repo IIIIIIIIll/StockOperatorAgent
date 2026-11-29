@@ -23,7 +23,7 @@ import type { RoleStatus } from '../../src/progress.ts';
 import type { Platform } from '../../src/log.ts';
 import { enabledRoles } from '../../src/committee.ts';
 import { buildStockInformation } from '../../src/pipeline.ts';
-import { readStockInputs } from '../../src/stockInputs.ts';
+import { readStockInputs } from '../../src/storeInputs.ts';
 import { asiaToday, marketToday } from '../../src/gates.ts';
 import type { WebCollectResult } from '../../src/webCollect.ts';
 import { loadLastRun, saveLastRun } from '../../src/lastRun.ts';

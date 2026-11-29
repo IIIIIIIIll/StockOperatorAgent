@@ -15,7 +15,7 @@ import {
   yahooFinancialIndicatorsText,
   type PipelineDeps,
 } from '../src/pipeline.ts';
-import { readStockInputs } from '../src/stockInputs.ts';
+import { readStockInputs } from '../src/storeInputs.ts';
 import { computeAll } from '../src/indicators.ts';
 import { parseIndicatorSection } from '../src/f10.ts';
 import { computeDailyNumbers, indicatorInputOf, indicatorSharesOf } from '../src/stockNumbers.ts';
@@ -168,9 +168,10 @@ describe('buildStockInformation (五段唯一组装点)', () => {
     expect(text).toContain(fallbackMarketIntel());
   });
 
-  // S1-5(评审 2026-11-08):同一句占位文案曾分别在 pipeline.ts 与 mcp.ts 各写一份
-  // 字面量,“单源”无法被漂移检测。现 fallbackMarketIntel() 直接返回 MCP_NO_KEY_TEXT。
-  it('占位文案单源:pipeline 与 mcp 逐字相同', () => {
+  // 2026-11-28(重构 ranking §5 第 1 步):两处文案必须逐字一致 —— 但这是**约定**,
+  // 不是依赖。pipeline 不再 import mcp 的常量,所以 `FR4×DP6` 那格不成立;
+  // 这条断言改成“漂移探测器”:谁先改文案谁先红。
+  it('两处占位文案逐字一致(约定,非依赖)', () => {
     expect(fallbackMarketIntel()).toBe(MCP_NO_KEY_TEXT);
   });
 });

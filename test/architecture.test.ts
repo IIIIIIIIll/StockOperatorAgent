@@ -405,13 +405,12 @@ describe('契约 10:展示层不得直接 import 组装/时钟模块(FR9×DP4 / 
 });
 
 // ─── 契约 11:组装提示词不得认识仓储(FR4×DP7) ────────────────────────────
-// 2026-11-28 公理化分析:`buildStockInformation` 原先把「从 store 取数」和「拼提示词
-// 文本」写在一个函数体里 —— 矩阵里就是 FR4 行的 DP7 那一格。读取搬到
-// `src/stockInputs.ts` 的 `readStockInputs`(装配层的读半边)后,`src/pipeline.ts`
-// 对仓储接口**零引用**:要拼上下文,先拿到 `PipelineDeps.inputs`。
+// 2026-11-28(重构 ranking §5 第 1 步):读者从 `src/stockInputs.ts` 搬到
+// `src/storeInputs.ts`。原来只拆一半 —— 读者住在 DP4 自己的文件里,所以
+// `stockInputs.ts` import metaKeys 就等于 **FR4 认识仓储**,格子依然成立。
+// 现在切干净:`stockInputs.ts` 只剩**类型**,对 metaKeys/store 的值 import 为零。
 //
-// 本契约钉的是「组装里能不能自己伸手去拿数据」。`PerformanceReport` 这个**类型**
-// 仍从 store.ts import(它是记录形状,不是仓储能力)—— 切割的是调用面,不是类型名。
+// 本契约钉三层:组装层不碰仓储;读者只有一份;类型文件不许长回值 import 来。
 describe('契约 11:提示词组装不得直接读仓储(FR4×DP7)', () => {
   const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
 
@@ -425,13 +424,21 @@ describe('契约 11:提示词组装不得直接读仓储(FR4×DP7)', () => {
   });
 
   it('读取单源存在且被调用方使用(否则上面两条可静默空转)', () => {
-    const reader = fs.readFileSync('src/stockInputs.ts', 'utf8');
+    const reader = fs.readFileSync('src/storeInputs.ts', 'utf8');
     expect(reader).toContain('export function readStockInputs');
     // 两个生产调用方:事件流入口与 App 控制器。都不许再自己 store.get*(ticker)。
     for (const f of ['src/events.ts', 'app/lib/analysisController.ts']) {
       expect(fs.readFileSync(f, 'utf8'), `${f} 必须先 readStockInputs 再 buildStockInformation`)
         .toMatch(/readStockInputs\(/);
     }
+  });
+
+  it('src/stockInputs.ts 只留类型:不得再 import metaKeys/store 的值', () => {
+    const types = fs.readFileSync('src/stockInputs.ts', 'utf8');
+    const valueImports = [...types.matchAll(/^import\s+([\s\S]*?)\s*from\s*['"]([^'"]+)['"]/gm)]
+      .filter((m) => !/^type\s/.test(m[1]))
+      .map((m) => m[2]);
+    expect(valueImports, 'FR4 的实现面里再出现值 import,DP7 那格就回来了').toEqual([]);
   });
 });
 

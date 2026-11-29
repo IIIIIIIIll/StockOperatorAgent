@@ -14,7 +14,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MATRIX_2026_11_28_R2U, type DesignMatrix } from './ad-matrix.mts';
+import { MATRIX_2026_11_28_R2V, type DesignMatrix } from './ad-matrix.mts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -98,7 +98,7 @@ export const SEEDS: Record<string, string[]> = {
   ],
   FR8: [
     'src/lastRun.ts', 'src/metaKeys.ts', 'src/runHistory.ts', 'src/store-file.ts', 'src/store-idb.ts',
-    'src/store-memory.ts', 'src/store-node.ts', 'src/store.ts', 'src/storeOps.ts',
+    'src/store-memory.ts', 'src/store-node.ts', 'src/store.ts', 'src/storeInputs.ts', 'src/storeOps.ts',
     'app/lib/desktopBridge.ts', 'app/lib/runArchive.ts',
   ],
   FR9: [
@@ -227,7 +227,7 @@ export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignM
 
 if (process.argv[1]?.endsWith('ad-matrix-gen.mts')) {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2U;
+  const recorded = MATRIX_2026_11_28_R2V;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
   let diffs = 0;
   console.log('FR    生成                    记录                   差异');

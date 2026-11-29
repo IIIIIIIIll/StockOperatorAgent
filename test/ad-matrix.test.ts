@@ -25,7 +25,7 @@ import {
   faceOf,
   generateMatrix,
 } from '../tools/ad-matrix-gen.mts';
-import { MATRIX_2026_11_28_R2U, ADJUDICATED_ABSENT, DEFAULT_DP_OWNER } from '../tools/ad-matrix.mts';
+import { MATRIX_2026_11_28_R2V, ADJUDICATED_ABSENT, DEFAULT_DP_OWNER } from '../tools/ad-matrix.mts';
 
 const SKIP = new Set(['node_modules', 'dist', 'build', '.expo', 'android', 'ios', '.git']);
 
@@ -94,7 +94,7 @@ describe('AD 矩阵:种子 = 实现面', () => {
 
 describe('AD 矩阵:生成器与记录之间的每个差异都被裁定过', () => {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2U;
+  const recorded = MATRIX_2026_11_28_R2V;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
 
   const unrecorded: Array<{ fr: string; dp: number }> = [];

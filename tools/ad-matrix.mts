@@ -267,6 +267,32 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(二十):重构 step 1 —— **FR4 退出核**。34/99 = 34.3%。
+ *
+ *  两格是被代码改动删掉的,不是被裁定删掉的:
+ *   · `FR4×DP6`: `pipeline.ts` 不再 import `mcp.ts`。占位文案改成 pipeline 自己的常量,
+ *     与 mcp 逐字一致但只是**约定**(由 test/pipeline.test.ts 的等价断言守),
+ *     于是「改 mcp 的措辞」不再驱动 FR4 的任何东西。
+ *   · `FR4×DP7`: `readStockInputs` 从 `src/stockInputs.ts`(DP4 实现面)搬到
+ *     `src/storeInputs.ts`(DP7)。`stockInputs.ts` 现在只剩类型 ——
+ *     契约 11 新增一条:它的值 import 必须为空。
+ *
+ *  核从 5 人变 4 人:`{FR5,FR6,FR8,FR11}`。FR4 只剩 →FR1 / →FR3(都是汇)与自环。 */
+export const MATRIX_2026_11_28_R2V: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [1, 3],
+    FR4: [1, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 3, 5, 7],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
 /** 2026-11-28(十九):补两格 —— `FR8×DP3` 与 `FR2×DP11`。36/99 = 36.4%。
  *
  *  `FR8×DP3`:FR8 的存储层(`store-file.ts:14` / `store-idb.ts:8`)import 了

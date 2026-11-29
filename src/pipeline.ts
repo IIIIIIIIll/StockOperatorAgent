@@ -8,7 +8,6 @@ import type { StockInputs } from './stockInputs.ts';
 import type { IndicatorRow } from './indicators.ts';
 import type { F10Record } from './f10.ts';
 import { marketInfo, type Market } from './market.ts';
-import { MCP_NO_KEY_TEXT } from './mcp.ts';
 import { demoDataWarning, unadjustedWarning, staleOverviewText } from './degradation.ts';
 import { yahooProfileText } from './yahoo/composeYahooProfile.ts';
 import type { ProgressUpdater } from './progress.ts';
@@ -331,12 +330,12 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
         numbers.annualReports,
       )}`;
 
-  // 块 4:cn 现逻辑(注入 mcp 或 TDX_API_KEY 占位);hk/us 走 Google News RSS
-  // 情报段(deps.news 预取;未注入 → 旧占位文本逐字不变)
+  // 块 4:cn 走注入的 mcp(或缺省占位);hk/us 走 Google News RSS 情报段
   safe(progress, `正在获取 ${ticker} 的实时市场情报...`);
-  info += `\n${market === 'cn'
-    ? (deps.mcp ? deps.mcp(ticker) : fallbackMarketIntel())
-    : (deps.news ? deps.news(ticker) : '（港股/美股暂无实时市场情报源，跳过）')}`;
+  let marketIntel: string;
+  if (market === 'cn') marketIntel = deps.mcp ? deps.mcp(ticker) : fallbackMarketIntel();
+  else marketIntel = deps.news ? deps.news(ticker) : '（港股/美股暂无实时市场情报源，跳过）';
+  info += `\n${marketIntel}`;
 
   // 亿信段:开关关或未注入 → 空串(该段自然不出现,对齐 Python 零行为变化)
   const bills = deps.billions ? deps.billions(ticker) : '';
@@ -352,10 +351,15 @@ function safe(updater: ProgressUpdater | null | undefined, msg: string): void {
   }
 }
 
-/** 无 TDX_API_KEY → 占位（与 Python get_market_intel _FALLBACK_TEXT 逐字一致）。
- *  S1-5：文本单源在 mcp.ts（MCP_NO_KEY_TEXT），两处字面量曾各自复制、漂移
- *  无法探知。 */
+/** 未注入情报源时的占位(照旧文案)。
+ *
+ *  2026-11-28(重构 ranking §5 第 1 步):这里**不再 import** `mcp.ts` 的常量 ——
+ *  矩阵里的 `FR4×DP6` 就是靠那条 import 成立的。文案仍与 mcp 逐字一致,
+ *  但那是**约定**,不是依赖:`test/pipeline.test.ts` 里的等价断言就是漂移探测器,
+ *  而改 mcp 的措辞不会再让 pipeline 编译/行为跟着动。 */
+const MCP_NO_KEY_FALLBACK_TEXT = '（未配置 TDX_API_KEY，跳过实时市场情报）';
+
 export function fallbackMarketIntel(): string {
-  return MCP_NO_KEY_TEXT;
+  return MCP_NO_KEY_FALLBACK_TEXT;
 }
 

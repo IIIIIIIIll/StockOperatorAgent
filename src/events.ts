@@ -6,7 +6,7 @@
 import { HumanMessage } from '@langchain/core/messages';
 import type { StoreLike } from './store.ts';
 import { buildStockInformation } from './pipeline.ts';
-import { readStockInputs } from './stockInputs.ts';
+import { readStockInputs } from './storeInputs.ts';
 import { enabledRoles, makeInvestmentCommittee, type Role } from './committee.ts';
 import { makeLlm } from './llm.ts';
 import type { BillionsClient } from './billionsClient.ts';

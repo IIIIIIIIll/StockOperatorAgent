@@ -1,16 +1,16 @@
-// 个股输入的**读取**单源(装配层的读半边)。
+// 个股输入的**形状**(纯类型,零 import 值)。
 //
-// 为什么单独成模块(2026-11-28,公理化分析 FR4×DP7):
-// `buildStockInformation` 原先同时干两件事 —— 「从 store 取数」和「拼提示词文本」。
-// 一个函数横跨 DP4(组装)与 DP7(仓储),矩阵里就是 FR4 行的 DP7 那一格。
-// 读取搬到本模块后 `src/pipeline.ts` 对 `StoreLike` 零引用:要拼上下文,先拿
-// `StockInputs`(谁去 store 读、读哪一票,由调用方决定),文本组装不再知道仓储存在。
+// 2026-11-28(重构 ranking §5 第 1 步):`readStockInputs` 已经搬到
+// `src/storeInputs.ts`(DP7 侧)。本模块只剩类型 —— 于是「组装上下文」这条 FR
+// 对仓储的依赖从**值 import** 降成 0,`FR4×DP7` 不再成立。
 //
-// 本模块**零行为**:只做 store 的读 + 键名映射,不判断、不写、不缓存。
-// 唯一与旧实现不同的地方是 `getStock` 只调一次(原 `buildStockInformation` 在
-// 同一函数体里读了两次同一行),输出逐字节不变。
-import type { DailyBar, PerformanceReport, StockRecord, StoreLike } from './store.ts';
-import { demoDataKey, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooProfileKey } from './metaKeys.ts';
+// 为什么值得拆:此前两个角色挤在一个文件里 ——
+//   · `StockInputs` = 组装层的输入契约(DP4 的事);
+//   · `readStockInputs` = 键名 + 读取顺序 + 缺省语义(DP7 的事)。
+// 一个文件横跨两个 DP,矩阵就只能给它记一格,而那一格其实是两个不同的决策。
+// 拆开后:要拼上下文,先拿到 `PipelineDeps.inputs`;要读数据,用 storeInputs。
+
+import type { DailyBar, PerformanceReport, StockRecord } from './store.ts';
 
 export interface StockInputs {
   /** 个股记录(可能为 null:该票未采集)。name / overview 都从这里取。 */
@@ -29,19 +29,4 @@ export interface StockInputs {
   overviewStaleJson: string | null;
   /** 非空 = 该票是内置演示数据,不是行情(§8 登记项 6)。 */
   demoData: string | null;
-}
-
-/** 一次读完该 ticker 的全部输入。市场无关的读全在这里;cn/hk/us 的**取舍**留在
- *  调用方(pipeline 仍按 market 决定要不要消费 yahoo 两串),以免读取层偷偷分叉。 */
-export function readStockInputs(store: StoreLike, ticker: string): StockInputs {
-  return {
-    stock: store.getStock(ticker),
-    bars: store.getDatas(ticker),
-    reports: store.getPerformanceReports(ticker),
-    yahooProfileJson: store.getMeta(yahooProfileKey(ticker)),
-    yahooAnnualJson: store.getMeta(yahooAnnualKey(ticker)),
-    unadjustedReason: store.getMeta(unadjustedKey(ticker)),
-    overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
-    demoData: store.getMeta(demoDataKey(ticker)),
-  };
 }
