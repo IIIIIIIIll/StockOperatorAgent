@@ -1676,6 +1676,49 @@ fs 后端有 load / 索引重建 / 汇总三条读正文的路径,IDB 一条。�
 给字段改名会迫使 FR8 改代码,属于「消费词表」型真依赖。这条上次就提出、一直没被裁定
 (不是被驳回)。要么收一格,要么给 runHistory 一个不依赖字面量字段名的适配层。
 
+### 12.30 两条尾巴的收尾:format 归叶子;词表异议不成立
+
+#### (1) `src/format.ts` → LEAVES
+
+矛盾是实的:文件头写着「展示层叶子模块 … 零 import」,`ad-matrix-gen` 的 DP9 正则又把
+它归进 DP9。于是 `FR3×DP9` / `FR4×DP9` 这两个本该不存在的格子,得靠
+`ADJUDICATED_ABSENT` 才立得住。同一个模块不能既是「DP9 的模块」又是「叶子」。
+
+裁定归叶子。依据就是 LEAVES 自己的定义:跨 5+ DP 引用、零政策、零 I/O —— `fmtDate` /
+`fmtNumber` 三条全中(DP3/DP4/DP9 共七处 import,位数全由调用方给)。
+
+连带改动(不这么做测试会红):
+
+1. `SEEDS.FR9` 删掉 `src/format.ts` —— 它不再是任何 DP 的模块,留着就是「种子≠实现面」。
+2. `ADJUDICATED_ABSENT` 删 `FR3×DP9` / `FR4×DP9` 两条 —— 格子不再产生,条目会成为
+   stale(`test/ad-matrix.test.ts` 有专门断言禁止)。已裁定格从 11 降到 9。
+3. 生成行变化:`FR3 生成 1,2,3,9 → 1,2,3`;`FR4 生成 1,3,4,9 → 1,3,4`(与记录**完全一致**)。
+
+分段装配指标不变:25/81、`可分段装配=false` —— 这是预期的:format 本来就不是任何
+环上的节点,拆掉的是一个假格子,不是一条真依赖。
+
+#### (2) `FR8×DP10` 词表异议:不成立
+
+异议原文:「`parseAnalysisRun` 硬编码读 `stock_information` / `final_decision`,那是
+`FinalReport`(DP10)的词表,所以是真依赖」。两条理由把它否定掉,而且都能被机器检查
+(新增**契约 15**,`test/architecture.test.ts`):
+
+1. **这两个字段名由 FR8 自己在 `AnalysisRun` 里声明** —— 它是归档的**存储契约**,
+   不是借用 DP10 的词汇。读者从不认识 `FinalReport`:`runHistory.ts` 对 `events.ts`
+   只有 `import type { Opinion }`(契约 15 第①条,逐语句剔除类型导入后为空)。
+2. **唯一耦合是写侧的一次显式赋值**(`historyController.ts:330-331`)。给
+   `FinalReport` 改名会在那一行**编译报错**;备选是若它静默错读,那才是真依赖。
+   契约 15 第③条钉死这两行赋值仍在。
+
+换句话说:消费词表的真依赖形状是「读者用别人的字段名做分派/校验/映射」,这里读者只读
+**自己声明的**字段。裁定写入 `ADJUDICATED_ABSENT['FR8×DP10']` 的理由里。
+
+#### 验收
+
+- `ad-matrix-gen`:未裁定 0/9,已裁定 NOT-REAL 格 9。
+- `vitest run` **1259 passed**(98 文件,1 skipped);`npm run typecheck` 双 tsconfig 通过。
+- 新增契约 15(3 例):runHistory 对 events.ts 零值 import、两个字段名自声明、写侧显式赋值。
+
 
 
 

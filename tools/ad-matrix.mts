@@ -357,10 +357,9 @@ export const ADJUDICATED_ABSENT: Record<string, string> = {
   'FR11×DP2': '设置不读采集;反向也是多记(§12.13,3:0)',
   'FR2×DP6': 'googleNews → webSearch.decodeEntities 是零策略文本工具,与 LEAVES 同类',
   'FR9×DP6': 'useAnalysis 造 BillionsClient 再注入 —— 装配接线',
-  'FR3×DP9': 'fmtDate/fmtNumber 只是渲染调用(位数由调用方给),同 `FR4×DP9` 的口径',
-  'FR4×DP9': '§12.17:两轮 6 票里 5 票 NOT-REAL;分歧仅在「部分归属」',
+  // 2026-11-29:FR3×DP9 / FR4×DP9 已删 —— `src/format.ts` 改归 LEAVES,不再产生格子。
   'FR6×DP10': '**旧证据是假的**(§12.15 写「四个种子对 progress 零引用」,而 toolLoop.ts:10 值 import safeProgress)。判决仍成立:进度上报是注入的下沉口,DP10 是机制且无 owner',
-  'FR8×DP10': '§12.18 3:0:describeError 的输出从不进归档,只喂 log 与瞬态 historyError',
+  'FR8×DP10': '§12.18 3:0:describeError 的输出从不进归档,只喂 log 与瞬态 historyError。§12.30 补:上一轮遗留的「词表依赖」异议已解 —— `AnalysisRun` 的字段名由 FR8 自己在 `runHistory.ts` 声明,读者从不 import `FinalReport`(只 import type `Opinion`);唯一耦合是 `historyController:330` 的一次**显式赋值**,改名会在那里编译报错,而不是在归档里静默错读',
   'FR11×DP10': '§12.14:runner.ts 是装配根;真正的配置面(settings/settingsStore/capabilities/switches/env)对 DP10 零 import',
 };
 

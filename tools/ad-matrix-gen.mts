@@ -60,6 +60,13 @@ const DP_MODULES: Array<readonly [number, RegExp]> = [
 const LEAVES: RegExp[] = [
   /^src\/log\.ts$/,
   /^src\/degradation\.ts$/, // 措辞面:被 6 个模块跨 5 个 DP import,零政策
+  // 2026-11-29(§12.30):`format.ts` 自己也写着「展示层叶子模块 … 零 import」,
+  // 却被 DP9 正则收进去 —— 于是 FR3×DP9 / FR4×DP9 两条“渲染调用”格子得靠
+  // `ADJUDICATED_ABSENT` 才不成立。同一个模块不能同时是“DP9 的模块”和“叶子”。
+  // 裁定归叶子:fmtDate / fmtNumber 无分支、无 I/O、位数由调用方给;被 DP3/DP4/DP9
+  // 七处 import —— 正是 LEAVES 定义的“跨 5+ DP 的纯工具”。
+  // 代价:那两条裁定条目删除(它们不再作为格子产生),DP9 列不再含它。
+  /^src\/format\.ts$/,
   // 2026-11-28 裁定:`timeout.ts` 是**请求级中断工具**,不决定“要不要超时/超多久”
   // 这个策略(那是调用方各自传的)。它原先同时出现在 DP6 列表和“不算 DP 的叶子”里,
   // 导致 FR2×DP6 这种假格子 —— 现在归叶子。
@@ -102,7 +109,7 @@ export const SEEDS: Record<string, string[]> = {
     'app/lib/desktopBridge.ts', 'app/lib/runArchive.ts',
   ],
   FR9: [
-    'src/chartLayout.ts', 'src/format.ts', 'src/levels.ts', 'app/App.tsx',
+    'src/chartLayout.ts', 'src/levels.ts', 'app/App.tsx',
     'app/components/ErrorBoundary.tsx', 'app/components/FinancialTrendChart.tsx',
     'app/components/IndicatorChart.tsx', 'app/components/MarkdownText.tsx',
     'app/components/ReportContent.tsx', 'app/hooks/useAnalysis.ts', 'app/hooks/useChartWebView.ts',

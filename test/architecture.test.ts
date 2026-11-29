@@ -567,3 +567,33 @@ describe('契约 14:角色不得读时钟(FR5×DP8)', () => {
       .toMatch(/getLastBusinessDay\(\s*opts\.today\s*\)/);
   });
 });
+
+// ─── 契约 15:归档记录形状由 FR8 自己定义(FR8×DP10 词表异议)───────────
+// 2026-11-29(§12.30):上一轮留的异议是「`parseAnalysisRun` 硬编码读
+// `stock_information` / `final_decision` —— 那是 `FinalReport`(DP10)的词表」。
+// 裁定:不成立,且两条理由都能被机器检查 ——
+//   ① 两个字段名由 FR8 自己在 `AnalysisRun` 里声明(存储契约,不是借 DP10 的),
+//      读者从不认识 `FinalReport`:`runHistory.ts` 对 `events.ts` 只有 `import type`;
+//   ② 唯一耦合是写侧 `historyController` 的一次显式赋值 —— 给 FinalReport 改名会在
+//      那里**编译报错**,而不是在归档里静默错读。消费词表的真依赖是②那个形状。
+describe('契约 15:归档记录形状由 FR8 自己定义(FR8×DP10 词表异议)', () => {
+  const runHistory = fs.readFileSync('src/runHistory.ts', 'utf8');
+
+  it('runHistory 对 events.ts 只有 import type(读者不认识 FinalReport)', () => {
+    const valueImports = stripTypeImports(runHistory)
+      .split('\n')
+      .filter((l) => /from\s*['"][^'"]*events\.ts['"]/.test(l));
+    expect(valueImports, 'runHistory 值 import events.ts 会把归档契约绑到 DP10').toEqual([]);
+  });
+
+  it('两个字段名在 AnalysisRun 里自己声明', () => {
+    expect(runHistory).toMatch(/stock_information:\s*string/);
+    expect(runHistory).toMatch(/final_decision:\s*string/);
+  });
+
+  it('写侧是一次显式赋值(改名在那里编译报错)', () => {
+    const hc = fs.readFileSync('app/lib/historyController.ts', 'utf8');
+    expect(hc).toMatch(/stock_information:\s*report\.stock_information/);
+    expect(hc).toMatch(/final_decision:\s*report\.final_decision/);
+  });
+});
