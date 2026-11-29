@@ -57,7 +57,7 @@ const DP_MODULES: Array<readonly [number, RegExp]> = [
  *  这条规则必须单向:一个模块要么在某 DP 的列表里,要么在这个列表里,不能两边都写
  *  —— 文档 §2 曾把 `format/dailyBars/periods/billionsFormat/metaKeys/timeout`
  *  同时写进两处,那就是「矩阵不可能自洽」的根源。本生成器只认这一处口径。 */
-const LEAVES: RegExp[] = [
+export const LEAVES: RegExp[] = [
   /^src\/log\.ts$/,
   /^src\/degradation\.ts$/, // 措辞面:被 6 个模块跨 5 个 DP import,零政策
   // 2026-11-29(§12.30):`format.ts` 自己也写着「展示层叶子模块 … 零 import」,
@@ -71,6 +71,14 @@ const LEAVES: RegExp[] = [
   // 这个策略(那是调用方各自传的)。它原先同时出现在 DP6 列表和“不算 DP 的叶子”里,
   // 导致 FR2×DP6 这种假格子 —— 现在归叶子。
   /^src\/timeout\.ts$/,
+  // 2026-11-29(变异测试):下面两个模块一直是 `dpOf() === null`,但它们不在 LEAVES 里 ——
+  // 也就是说它们**碰巧**没有命中任何 DP 正则,而不是被明确判成叶子。两者的差别
+  // 只在有人改正则时暴露。按形状归叶子(都是一条平台原语,零政策):
+  //   · `fsWrite.ts` —— expo-file-system 的同步/异步写口径单点;
+  //   · `idbUtil.ts` —— IndexedDB 的 requestResult/txDone 包装。
+  // 数值上零变化(归null → 仍归 null);变化的是“为什么是 null”从沉默变成有据。
+  /^src\/fsWrite\.ts$/,
+  /^src\/idbUtil\.ts$/,
 ];
 
 /** FR → 实现面种子模块。
