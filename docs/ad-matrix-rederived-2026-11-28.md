@@ -1457,6 +1457,47 @@ DP7 原串搬运、DP3 解析。这一轮把 11 个 meta 键逐个数了一遍(�
 
 代价:约半天,改 `storeInputs` / `pipeline` / `applyCollected` / `stockNumbers` 四处签名。
 
+### 12.25 blob owners 落地 —— 形状有了主,矩阵**一格没动**
+
+上一节列的「下一步」已执行。四处签名全改了,改法与验收:
+
+| blob | 之前在哪儿解 | 现在在哪儿解 |
+|---|---|---|
+| `yahoo-profile:` | DP3 `stockNumbers` | DP7 `readYahooProfile` → `YahooProfile \| null` |
+| `yahoo-annual:` | DP2 `readAnnualRows` + DP3 `parseYahooAnnualReports` | DP7 `readYahooAnnualRows` → `PerformanceReport[]`,**单一解析器** |
+| `overview-stale:` | DP3 私有 `parseOverviewStale` | DP7 `readOverviewStale` → `Record<string,string>` |
+| `yahoo-capital:` | DP3 `parseYahooCapital` | 上一轮已在 DP7 `readCapitalStructure`(不动) |
+
+`StockInputs` 的三个字段从「JSON 原串」变成类型值(`yahooProfile` / `annualReports` /
+`overviewStale`),`computeStockNumbers` 的入参同步改型。**cn 分支的丢弃仍在调用方**
+(pipeline / DataScreen 按 market 置 null / []),读取层不分叉 —— 保持原设计。
+
+#### 验收(实测,不是推断)
+
+1. **类型收紧**:`computeStockNumbers` 现在收不到 JSON 串了;形状改动在边界处编译报错。
+2. **重复解析器合并**:`applyCollected` 的私有 `readAnnualRows` 删除,写入侧合并与读取侧
+   共用 `parseYahooAnnualReports`(顺带收紧:`report_date` 必须是 8 位数字 —— 合并键本来就是这个形状)。
+3. **降级语义有测试**:新增 `test/store-inputs.test.ts`(12 例)钉死坏 JSON / 错形状 / 缺键
+   → `null` / `[]` / `{}`,以及「非字符串值被丢弃」这条类型契约。
+4. **全绿**:`vitest run` 1232 passed(96 文件,1 skipped);`npm run typecheck` 双 tsconfig 通过。
+
+#### 矩阵为什么一格没动
+
+用 `git worktree` 把 HEAD 与改动后各跑一次 `tools/ad-matrix-gen.mts`,输出逐行相同
+(FR1..FR11 的生成行与差异列全同)。原因很直接:这一步动的是**值怎么流动**,不是
+**谁 import 谁** —— `storeInputs` 进 DP3 的那条值依赖(`f10` / `composeYahoo*`)
+本来就存在,新增的两条落在同一个已记的格子里。
+
+所以这一步精确地说明了 12.24 的结论:**import 矩阵测不到形状轴**。它这次给出的收益是
+「编译期报错」与「解析器单源」,而非格子数下降 —— 别把「矩阵没变」读成「什么都没变」。
+
+#### 仍然空着的
+
+- **四个 blob 仍无 schema 版本**。现在有主了,但旧值迁移仍无钩子:改形状要自己处理存量。
+  真正需要版本字段时,DP7 是唯一该动的地方(现在只需要改一处)。
+- `overview-stale` 的降级测试从 `stock-numbers.test.ts` 移到了 `store-inputs.test.ts`;
+  `computeStockNumbers` 侧只留「类型值原样透传」。两边都不重复测同一件事。
+
 
 
 

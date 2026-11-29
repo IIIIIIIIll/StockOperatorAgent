@@ -11,6 +11,7 @@
 // 拆开后:要拼上下文,先拿到 `PipelineDeps.inputs`;要读数据,用 storeInputs。
 
 import type { DailyBar, PerformanceReport, StockRecord } from './store.ts';
+import type { YahooProfile } from './yahoo/composeYahooProfile.ts';
 
 export interface StockInputs {
   /** 个股记录(可能为 null:该票未采集)。name / overview 都从这里取。 */
@@ -19,14 +20,15 @@ export interface StockInputs {
   bars: DailyBar[];
   /** 业绩报告(可能为空数组)。 */
   reports: PerformanceReport[];
-  /** hk/us Yahoo 画像原文(JSON 字符串);cn 不消费。 */
-  yahooProfileJson: string | null;
-  /** hk/us Yahoo 年度(FY)行原文(JSON 字符串);cn 不消费。 */
-  yahooAnnualJson: string | null;
+  /** hk/us 公司画像(**已解析**;cn 不消费由调用方置 null)。
+   *  2026-11-28(blob owners):不再传 JSON 串 —— 形状在 DP7 边界解开。 */
+  yahooProfile: YahooProfile | null;
+  /** hk/us 年度(FY)行(**已解析**;cn 不消费由调用方置 [])。 */
+  annualReports: PerformanceReport[];
   /** 非空 = Yahoo 前复权失败,入库日K 是未复权原值(§8.1 降级标记)。 */
   unadjustedReason: string | null;
-  /** 非空 = 概览槽沿用了旧值(§8 登记项 2)。 */
-  overviewStaleJson: string | null;
+  /** 沿用旧值的概览槽 → 旧值采集日(**已解析**;空 = 全部当日)。 */
+  overviewStale: Record<string, string>;
   /** 非空 = 该票是内置演示数据,不是行情(§8 登记项 6)。 */
   demoData: string | null;
 }

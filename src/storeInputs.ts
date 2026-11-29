@@ -24,19 +24,27 @@ import {
 } from './metaKeys.ts';
 import { parseCapitalStructure } from './f10.ts';
 import { parseYahooCapital } from './yahoo/composeYahooOverview.ts';
+import { parseYahooProfile, type YahooProfile } from './yahoo/composeYahooProfile.ts';
+import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
+import type { PerformanceReport } from './store.ts';
 import type { StockInputs } from './stockInputs.ts';
 
 /** 一次读完该 ticker 的全部输入。市场无关的读全在这里;cn/hk/us 的**取舍**留在
- *  调用方(pipeline 仍按 market 决定要不要消费 yahoo 两串),以免读取层偷偷分叉。 */
+ *  调用方(pipeline 仍按 market 决定要不要消费 yahoo 两串),以免读取层偷偷分叉。
+ *
+ *  2026-11-28(blob owners):三个 JSON blob 在这里**就地解析**成类型值。
+ *  之前它们以原串形式跨三个 DP:DP2 写、DP7 转、DP3 解 —— 形状没有主。
+ *  现在 DP7 是边界:出去的已经是 `YahooProfile` / `PerformanceReport[]` /
+ *  `Record<string,string>`,不再是字符串。 */
 export function readStockInputs(store: StoreLike, ticker: string): StockInputs {
   return {
     stock: store.getStock(ticker),
     bars: store.getDatas(ticker),
     reports: store.getPerformanceReports(ticker),
-    yahooProfileJson: store.getMeta(yahooProfileKey(ticker)),
-    yahooAnnualJson: store.getMeta(yahooAnnualKey(ticker)),
-    unadjustedReason: store.getMeta(unadjustedKey(ticker)),
-    overviewStaleJson: store.getMeta(overviewStaleKey(ticker)),
+    yahooProfile: readYahooProfile(store, ticker),
+    annualReports: readYahooAnnualRows(store, ticker),
+    unadjustedReason: readUnadjustedReason(store, ticker),
+    overviewStale: readOverviewStale(store, ticker),
     demoData: store.getMeta(demoDataKey(ticker)),
   };
 }
@@ -53,8 +61,32 @@ export function readUnadjustedReason(store: StoreLike, ticker: string): string {
   return store.getMeta(unadjustedKey(ticker)) ?? '';
 }
 
-export function readOverviewStaleJson(store: StoreLike, ticker: string): string {
-  return store.getMeta(overviewStaleKey(ticker)) ?? '';
+export function readOverviewStale(store: StoreLike, ticker: string): Record<string, string> {
+  const json = store.getMeta(overviewStaleKey(ticker));
+  if (!json) return {};
+  try {
+    const raw: unknown = JSON.parse(json);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** yahoo-profile: 原串 → `YahooProfile`(损坏/缺失 → null)。形状定义在 DP3,
+ *  但**解析时机**在 DP7:消费者拿到的是对象。 */
+export function readYahooProfile(store: StoreLike, ticker: string): YahooProfile | null {
+  return parseYahooProfile(store.getMeta(yahooProfileKey(ticker)));
+}
+
+/** yahoo-annual: 原串 → 年度行。与 `applyCollected` 写入时合并用的是**同一个**
+ *  解析器(2026-11-28:之前两份独立实现校验同一组字段)。 */
+export function readYahooAnnualRows(store: StoreLike, ticker: string): PerformanceReport[] {
+  return parseYahooAnnualReports(store.getMeta(yahooAnnualKey(ticker)));
 }
 
 export function readDemoDataText(store: StoreLike, ticker: string): string {

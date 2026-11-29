@@ -12,10 +12,10 @@ import {
   readCapitalStructure,
   readDemoDataText,
   readF10Text,
-  readOverviewStaleJson,
+  readOverviewStale,
   readUnadjustedReason,
-  readYahooAnnualJson,
-  readYahooProfileJson,
+  readYahooAnnualRows,
+  readYahooProfile,
 } from '../../src/storeInputs.ts';
 import { demoDataWarning, staleOverviewText, unadjustedWarning } from '../../src/degradation.ts';
 import { marketInfo, type Market } from '../../src/market.ts';
@@ -68,8 +68,8 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
     [ticker, dataVersion],
   );
   // 概览陈旧槽(§8 登记项 2):mergeOverview 保留了旧值时,该值不是当日的。
-  const overviewStaleJson = React.useMemo(
-    () => readOverviewStaleJson(store, ticker),
+  const overviewStale = React.useMemo(
+    () => readOverviewStale(store, ticker),
     [ticker, dataVersion],
   );
   // 演示数据标记(§8 登记项 6):这票还没采集过,屏幕上是内置 demo 集。
@@ -96,12 +96,12 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
       // 有 bars 时 today 恒为末根日期(不读时钟,FR9×DP8);空 bars 只喂早退分支。
       today: bars.at(-1)?.date ?? '',
       overviewPatch: market === 'cn' ? null : ((stock?.overview ?? {}) as Record<string, number | string>),
-      yahooProfileJson: market === 'cn' ? null : readYahooProfileJson(store, ticker),
-      yahooAnnualJson: market === 'cn' ? null : readYahooAnnualJson(store, ticker),
+      yahooProfile: market === 'cn' ? null : readYahooProfile(store, ticker),
+      annualReports: market === 'cn' ? [] : readYahooAnnualRows(store, ticker),
       unadjustedReason,
-      overviewStaleJson,
+      overviewStale,
     }),
-    [ticker, market, bars, reports, capital, f10Text, stock, unadjustedReason, overviewStaleJson],
+    [ticker, market, bars, reports, capital, f10Text, stock, unadjustedReason, overviewStale],
   );
   const overview = numbers.overview;
   const profit = numbers.profitability;

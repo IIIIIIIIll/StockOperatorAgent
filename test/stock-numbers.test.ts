@@ -11,7 +11,8 @@
 //   3. 画像/年度只在 hk/us 解析(cn 恒 null/[],不消费)。
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
-import type { DailyBar } from '../src/store.ts';
+import type { DailyBar, PerformanceReport } from '../src/store.ts';
+import type { YahooProfile } from '../src/yahoo/composeYahooProfile.ts';
 import { composeOverview } from '../src/overview.ts';
 import { computeAll } from '../src/indicators.ts';
 import { parseIndicatorSection } from '../src/f10.ts';
@@ -89,12 +90,14 @@ describe('computeStockNumbers 与直接调原函数逐位相等', () => {
   });
 
   it('cn 链不消费画像/年度(恒 null / [])', () => {
+    // 2026-11-28(blob owners):入参已是类型值(解析在 DP7),这里给的是「已解好」的对象 ——
+    // cn 分支必须仍然丢掉它们。
     const cn = computeStockNumbers({
       ticker: '600036', name: '招商银行', market: 'cn',
       bars, reports: REPORTS, capital: CAPITAL, snapshot: null, f10Text, today: ELSE,
-      // 即便调用方误传,cn 也不解析
-      yahooProfileJson: '{"industry":"Banks"}',
-      yahooAnnualJson: '[]',
+      // 即便调用方误传,cn 也不消费
+      yahooProfile: { industry: 'Banks' } as YahooProfile,
+      annualReports: [{ report_date: '20241231', fields: { eps: 1 } }] as PerformanceReport[],
     });
     expect(cn.yahooProfile).toBeNull();
     expect(cn.yahooRoePct).toBeNaN();
@@ -139,19 +142,15 @@ describe('三个故意保留的差异(画面上看得见的数字)', () => {
 });
 
 describe('降级标记透传(FR9 与 FR4 同一来源)', () => {
-  it('overviewStaleJson:合法 JSON → 槽/日期表;空串/坏 JSON/数组 → {} (不伪造陈旧)', () => {
+  it('overviewStale:类型值原样透传(解析与降级在 DP7,不再在这里)', () => {
     const base = {
       ticker: '0700.HK' as const, name: '腾讯控股', market: 'hk' as const,
       bars: [], reports: [], capital: null, snapshot: null, f10Text: null, today: ELSE,
     };
-    expect(computeStockNumbers({ ...base, overviewStaleJson: '{"volume":"2026-08-21"}' }).overviewStale)
+    expect(computeStockNumbers({ ...base, overviewStale: { volume: '2026-08-21' } }).overviewStale)
       .toEqual({ volume: '2026-08-21' });
-    expect(computeStockNumbers({ ...base, overviewStaleJson: '' }).overviewStale).toEqual({});
-    expect(computeStockNumbers({ ...base, overviewStaleJson: null }).overviewStale).toEqual({});
-    expect(computeStockNumbers({ ...base, overviewStaleJson: '{oops' }).overviewStale).toEqual({});
-    expect(computeStockNumbers({ ...base, overviewStaleJson: '["x"]' }).overviewStale).toEqual({});
-    // 非字符串值被丢弃(类型契约:槽 → 日期字符串)
-    expect(computeStockNumbers({ ...base, overviewStaleJson: '{"volume":42}' }).overviewStale).toEqual({});
+    expect(computeStockNumbers({ ...base, overviewStale: {} }).overviewStale).toEqual({});
+    expect(computeStockNumbers(base).overviewStale).toEqual({});
   });
 
   it('unadjustedReason 原样留在返回值里,不在这里拼句子', () => {

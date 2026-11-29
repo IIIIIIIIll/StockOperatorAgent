@@ -403,7 +403,7 @@ describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间
       codeOnly,
       'DataScreen 里出现 *Key( 说明它又在拼键名 —— 键名是 DP7 的词表,请用 storeInputs 的读取函数',
     ).not.toMatch(/\b(f10Key|capitalKey|yahooCapitalKey|yahooProfileKey|yahooAnnualKey|unadjustedKey|overviewStaleKey|demoDataKey)\(/);
-    for (const fn of ['readUnadjustedReason', 'readOverviewStaleJson', 'readCapitalStructure', 'readF10Text']) {
+    for (const fn of ['readUnadjustedReason', 'readOverviewStale', 'readCapitalStructure', 'readF10Text']) {
       expect(readers, `读取面缺 ${fn}`).toContain(`export function ${fn}`);
       expect(dataScreen, `DataScreen 没调 ${fn}`).toContain(`${fn}(store, ticker)`);
     }
@@ -429,7 +429,7 @@ describe('契约 9:前复权降级标记须在提示词与 UI 两个渲染面间
     // 同一形态的第三个实例:mergeOverview 的“保留旧值”如果只落库不告知读者,
     // 界面就把几天前的 volume/PE 当成当日值渲染。
     const src = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
-    expect(src, 'DataScreen 必须经读取面拿陈陋标记').toContain('readOverviewStaleJson(store, ticker)');
+    expect(src, 'DataScreen 必须经读取面拿陈陋标记').toContain('readOverviewStale(store, ticker)');
     expect(src, 'DataScreen 横幅必须调 staleOverviewText(措辞单源)').toContain('staleOverviewText(numbers.overviewStale)');
     const pipe = fs.readFileSync('src/pipeline.ts', 'utf8');
     expect(pipe, '提示词侧同样要报(否则又是两个系统范围)').toContain('staleOverviewText(numbers.overviewStale)');

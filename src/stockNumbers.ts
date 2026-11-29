@@ -16,8 +16,7 @@ import { composeOverview, type CapitalData, type OverviewRow, type SnapshotData 
 import { computeAll, type IndicatorRow } from './indicators.ts';
 import { parseIndicatorSection, type F10Record } from './f10.ts';
 import { financialTrendSeries, type FinancialSeries } from './chartData.ts';
-import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
-import { parseYahooProfile, type YahooProfile } from './yahoo/composeYahooProfile.ts';
+import { type YahooProfile } from './yahoo/composeYahooProfile.ts';
 
 /** 单根日K 的涨跌幅%(相邻 close 自算;首根 NaN —— TDX 无历史前值)。 */
 export function changePercentSeries(bars: DailyBar[]): number[] {
@@ -88,14 +87,14 @@ export interface StockNumbersInput {
   indicatorShares?: number | null;
   /** 概览槽覆盖(hk/us: stock.overview 快照槽;cn 不传) */
   overviewPatch?: Record<string, number | string> | null;
-  /** yahoo-profile: meta 原文(hk/us;cn 不传) */
-  yahooProfileJson?: string | null;
-  /** yahoo-annual: meta 原文(hk/us;cn 不传) */
-  yahooAnnualJson?: string | null;
+  /** yahoo-profile(已解析;hk/us;cn 不传)。2026-11-28:不再收 JSON 串。 */
+  yahooProfile?: YahooProfile | null;
+  /** yahoo-annual 年度行(已解析;hk/us;cn 不传) */
+  annualReports?: PerformanceReport[];
   /** 前复权降级原因(unadjusted: meta);'' / 缺省 = 已复权 */
   unadjustedReason?: string | null;
-  /** 概览陈旧槽 JSON(overview-stale: meta 原文);缺省 = 全部当日 */
-  overviewStaleJson?: string | null;
+  /** 概览陈旧槽(已解析);缺省 = 全部当日 */
+  overviewStale?: Record<string, string>;
 }
 
 export interface StockNumbers {
@@ -122,22 +121,6 @@ export interface StockNumbers {
   unadjustedReason: string;
   /** 沿用旧值的概览槽 → 那个旧值的采集日(空 = 全部当日) */
   overviewStale: Record<string, string>;
-}
-
-/** overview-stale: meta → 槽/日期表。损坏/缺键 → {} (不伪造陈旧,也不跌)。 */
-function parseOverviewStale(json: string | null | undefined): Record<string, string> {
-  if (!json) return {};
-  try {
-    const raw: unknown = JSON.parse(json);
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof v === 'string') out[k] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 /** 日K + 两个派生百分比的序列(全量,不切片)。
@@ -174,7 +157,7 @@ export function computeStockNumbers(input: StockNumbersInput): StockNumbers {
   const indicators = computeAll(indicatorInputOf(bars), input.indicatorShares ?? null);
   const profitability = f10Text ? parseIndicatorSection(f10Text, '【盈利能力指标】') : [];
   const periods = [...new Set(profitability.map((r) => r.period))].sort();
-  const yahooProfile = market === 'cn' ? null : parseYahooProfile(input.yahooProfileJson ?? null);
+  const yahooProfile = market === 'cn' ? null : (input.yahooProfile ?? null);
   return {
     ticker,
     name,
@@ -188,9 +171,9 @@ export function computeStockNumbers(input: StockNumbersInput): StockNumbers {
     financialSeries: financialTrendSeries(reports, profitability, market),
     yahooProfile,
     yahooRoePct: yahooProfile && Number.isFinite(yahooProfile.returnOnEquity) ? yahooProfile.returnOnEquity * 100 : NaN,
-    annualReports: market === 'cn' ? [] : parseYahooAnnualReports(input.yahooAnnualJson ?? null),
+    annualReports: market === 'cn' ? [] : (input.annualReports ?? []),
     unadjustedReason: input.unadjustedReason ?? '',
-    overviewStale: parseOverviewStale(input.overviewStaleJson),
+    overviewStale: input.overviewStale ?? {},
   };
 }
 

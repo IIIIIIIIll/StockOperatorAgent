@@ -27,6 +27,7 @@ import type { YahooProfile } from './yahoo/composeYahooProfile.ts';
 import type { WebCollectResult } from './webCollect.ts';
 import { marketSessionClosed, marketToday } from './gates.ts';
 import { parseCapitalStructure, parseFinanceIndicatorsAllTables } from './f10.ts';
+import { parseYahooAnnualReports } from './yahoo/composeYahooReports.ts';
 import { composeReports } from './reports.ts';
 import {
   capitalKey, demoDataKey, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
@@ -110,28 +111,9 @@ function isUsableOverviewValue(v: unknown): boolean {
   return false;
 }
 
-/** 读 yahoo-annual: meta 里已有的年度行(非法/缺失 → 空数组,绝不抛)。
- *  仅接受 report_date 为字符串且 fields 为对象的行 —— 与 PerformanceReport 同形。 */
-function readAnnualRows(raw: string | null): PerformanceReport[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: PerformanceReport[] = [];
-    for (const row of parsed) {
-      if (typeof row !== 'object' || row === null) continue;
-      const rec = row as { report_date?: unknown; fields?: unknown };
-      if (typeof rec.report_date !== 'string' || rec.report_date === '') continue;
-      if (typeof rec.fields !== 'object' || rec.fields === null) continue;
-      out.push({ report_date: rec.report_date, fields: rec.fields as Record<string, unknown> });
-    }
-    return out;
-  } catch {
-    // 坏 JSON 一律当「没有年度行」:渲染层不能因为一段 meta 损坏就整轮失败。
-    // (从 applyYahooCollectedToStore 搬来,行为不变;写明理由,别读成裸 catch)
-    return [];
-  }
-}
+/** 读 yahoo-annual: 与读取侧(DP7 `readYahooAnnualRows`)共用**同一个**解析器。
+ *  2026-11-28 前这里有一份独立实现,两份各自校验同一组字段 —— 改一份忘另一份
+ *  不会报错。现在只有 `parseYahooAnnualReports` 一份(非法/缺失 → [],不抛)。 */
 
 /** 末根 bar 是否为「今天但尚未收盘」的进行中 bar —— lastDataUpdate 不许前进到它。 */
 function isIntradayBar(market: Market, bars: DailyBar[], now: Date): boolean {
@@ -278,7 +260,7 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
       // P2(评审 2026-11-21):与**既有**年度行按 report_date 合并,别整段替换 ——
       // quoteSummary 的年度模块是固定 ~4 期窗口,一次截断的 200 响应会把更早的
       // FY 行永久抹掉,而 pipeline 的年度财务块正要读它们。
-      for (const old of readAnnualRows(store.getMeta(yahooAnnualKey(input.ticker)))) {
+      for (const old of parseYahooAnnualReports(store.getMeta(yahooAnnualKey(input.ticker)))) {
         byDate.set(old.report_date, old);
       }
       for (const r of annual) byDate.set(r.report_date, r);

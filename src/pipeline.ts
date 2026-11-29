@@ -268,10 +268,10 @@ export function buildStockInformation(ticker: string, deps: PipelineDeps): strin
     today,
     indicatorShares: indicatorSharesOf(deps.capital ?? null, market),
     overviewPatch: market === 'cn' ? null : ((inputs.stock?.overview ?? {}) as NumbersOverview),
-    yahooProfileJson: market === 'cn' ? null : inputs.yahooProfileJson,
-    yahooAnnualJson: market === 'cn' ? null : inputs.yahooAnnualJson,
+    yahooProfile: market === 'cn' ? null : inputs.yahooProfile,
+    annualReports: market === 'cn' ? [] : inputs.annualReports,
     unadjustedReason: inputs.unadjustedReason,
-    overviewStaleJson: inputs.overviewStaleJson,
+    overviewStale: inputs.overviewStale,
   });
   const reports = rawReports.map((r) => ({ report_date: r.report_date, fields: r.fields as ReportFields }));
   let info = formatStockOutput(ticker, name, numbers.overview, numbers.daily, reports, market);
