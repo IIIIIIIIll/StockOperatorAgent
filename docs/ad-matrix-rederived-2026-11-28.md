@@ -936,3 +936,73 @@ ring 始终 = {FR11, FR2, FR3, FR4, FR5, FR6, FR8}
 它们不是记账错,而是**间接决策路径**的可能:例如 FR4 的种子 import 了 DP9 的 `format`,
 但「上下文组装是否依赖展示格式决策」需要按裁定者准则判断,而不是看 import 在不在。
 本轮不动,如实留着 —— **能靠 grep 结案的部分已经结完了。**
+
+### 12.15 十六格裁定:八格全票,五格分裂 —— 34/99,环不变
+
+上一节说「只剩 FR3 与 FR4 两行」**是错的**。按 `R2Q` 重算,生成器与记录在
+FR3/FR4/FR5/FR6/FR8 **五行**上共有 **16 格**差异(不是上节说的 6 格)。
+
+本轮不再由我一人判:三名独立裁定者(`reviewer` / `oracle` / `evidence-auditor`),
+同一套判据、**不告知我的倾向**,逐格读当前树代码投票。**沿用「全票才入表」的旧标准。**
+
+#### 8 格 3:0,已写入 `MATRIX_2026_11_28_R2R`
+
+| 格 | 判决 | 决定性证据(文件:行) |
+| --- | --- | --- |
+| `FR4×DP1` | REAL | `pipeline.ts:57,179` 把 `marketInfo` 的 label/currency 拼进上下文文本 |
+| `FR4×DP7` | REAL | `stockInputs.ts:13,41-45` 自己拼 `metaKeys` 的键去读 store |
+| `FR6×DP11` | REAL | `webSearch.ts:9,261`、`mcp.ts:238`、`billionsTools.ts:15` 自己读开关 |
+| `FR4×DP2` | NOT-REAL | news 是装配根注入的闭包;三个 FR4 种子对 DP2 零 import |
+| `FR4×DP10` | NOT-REAL | `pipeline.ts:14` 只有 `import type { ProgressUpdater }` |
+| `FR5×DP2` | NOT-REAL | 唯一边是 `agents.ts:21`→prefetch,而 prefetch 已改判 DP6 |
+| `FR6×DP5` | NOT-REAL | 方向反了:`agents.ts:21` 是 DP5 消费 FR6 的材料 |
+| `FR6×DP10` | NOT-REAL | 四个 FR6 种子对 `progress`/`events` 零引用 |
+
+#### 5 格分裂,本轮**不入表**
+
+| 格 | 票数 | 分歧点 |
+| --- | --- | --- |
+| `FR3×DP1` | 2:1 REAL | 正方:`chartData.ts:105` 的 `marketInfo().currency` 进 `净利润(亿${currency})` 标签;反方:市场值是注入的,只改标签不改数字 |
+| `FR3×DP2` | 2:1 NOT-REAL | 正方:DP2 的「volume 可缺失」契约逼出 `stockNumbers.ts:37` 的 NaN 分支;反方:数据以值到达 |
+| `FR4×DP6` | 2:1 REAL | 正方:`MCP_NO_KEY_TEXT`(`mcp.ts:228`)就是 DP6「无 key 就跳过」的产出,`test/pipeline.test.ts:174` 锁死;反方:它只是一个文案字面量 |
+| `FR4×DP9` | 1:2 NOT-REAL | 反方:`format.ts` 自称零 import 叶子、位数由调用点定;正方:改 N/A 约定会重写每个数字 |
+| `FR8×DP5` | 2:1 REAL | 唯一证据点 `historyController.ts:18` 是 **DP10 模块**,不是 FR8 种子 |
+
+**五格分歧其实是同一条判据没定:**「DP 的产出是字面量/格式化函数时,改它算不算强制改 FR 的输出」。
+这条不补,下一轮还会在同样的地方分裂。
+
+`FR3×DP2` 是**决定性格**:它若删而 `FR3×DP1` 入表,FR3 出边只剩 `→FR1`/`→FR3`,FR3 退出环。
+所以本轮保持 `FR3 = [2,3]` 不动。
+
+#### 本轮查出两处真缺陷
+
+1. **生成器 DP 表漂移** —— `tools/ad-matrix-gen.mts` 仍把 `prefetch.ts` 归 DP2,与 §12.11 的改判相反。
+   这是 `FR5×DP2` 每轮凭空出现的唯一原因。**已修正**(prefetch 移入 DP6 正则),并把生成器默认对照
+   从 `R2M` 改为 `R2R`。
+2. **`FR6×DP2` 的旧证据是假的** —— §12.9 写「零 import」,但 `src/webSearch.ts:11` 确实 import 了
+   `src/yahoo/yahooClient.ts` 的 `fetchWithTimeout`(DP2)。两名裁定者独立发现。判决(非真)仍成立,
+   **理由是「该 wrapper 无策略」,不是「零 import」**。这是第 10 处「证据句比判决更容易错」。
+
+仍在的**双籍**只有一处:`src/format.ts` 文件头自称零 import 展示叶子,却又在 `DP_MODULES` 里归 DP9。
+按 §12.11 的口径(一个模块只能有一个家)这里必须裁一次,本轮未裁 —— 它正是 `FR4×DP9` 分裂的根。
+
+#### 状态
+
+```text
+R2R  34/99 = 34.3%   SCC = {FR11, FR2, FR3, FR4, FR5, FR6, FR8}   核外 FR1, FR9
+```
+
+**十一次改格,环没变过一次。** 本轮 FR4 进 `DP1`/`DP7`、出 `DP2`;FR6 进 `DP11`、出 `DP5`/`DP10`,
+都没碰到四条主边(`FR5→FR4`、`FR5→FR11`、`FR6→FR3`、`FR11→FR8`)。
+
+**现在生成器与记录之间没有任何未命名的差异。** 剩下的 6 行不一致,每一格都能落到三处之一:
+已经裁定的 REAL(生成器看不见,如 `FR9×DP5`)、已经裁定的 NOT-REAL(生成器过报,如表层 `import type`)、
+或者本轮的五格分裂。这是这张表目前能达到的最干净状态。
+
+#### 下一步只剩两个选择
+
+1. **补判据**(约 30 分钟):先定「字面量/格式化产出算不算决策依赖」,再让三名裁定者按新判据重投
+   那 5 格。一次解决全部剩余分歧。
+2. **补证据**(约 10 分钟):`FR8×DP5` 的唯一证据点不在 FR8 的实现面里,先把「`historyController.ts`
+   算不算 FR8 的实现面」裁掉,这一格就自己落地。
+

@@ -267,6 +267,52 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(十六):十六格裁定 —— 八格 3:0 入表,**五格分裂不入表**。34/99 = 34.3%。
+ *
+ *  本轮不再由我一人判:三名独立裁定者(`reviewer` / `oracle` / `evidence-auditor`),
+ *  同一套判据、**不告知我的倾向**。待裁格 = 生成器与 R2Q 的全部差异格(16 格,
+ *  其中 3 格已在前几轮裁定)。**沿用「全票才入表」的旧标准**,所以格子数恰好没变。
+ *
+ *  **3:0 通过并已入表(8 格):**
+ *   · REAL:`FR4×DP1`(`pipeline.ts:57,179` 把 `marketInfo` 的 label/currency 拼进上下文)、
+ *     `FR4×DP7`(`stockInputs.ts:13,41-45` 自己拼 `metaKeys` 的键)、
+ *     `FR6×DP11`(`webSearch.ts:9,261` / `mcp.ts:238` 自己读开关);
+ *   · NOT-REAL:`FR4×DP2`(news 是装配根注入的闭包)、`FR4×DP10`(只有
+ *     `import type { ProgressUpdater }`)、`FR5×DP2`(唯一边是 `agents.ts:21`→prefetch,
+ *     prefetch 已改判 DP6)、`FR6×DP5`(方向反了:DP5 消费 FR6 的材料)、
+ *     `FR6×DP10`(四个种子对 `progress`/`events` 零引用)。
+ *
+ *  **分裂,如实不入表(5 格):** `FR3×DP1` 2:1 REAL、`FR3×DP2` 2:1 NOT-REAL、
+ *  `FR4×DP6` 2:1 REAL、`FR4×DP9` 1:2 NOT-REAL、`FR8×DP5` 2:1 REAL。
+ *  分歧全部落在同一处:**「DP 的产出是字面量/格式化函数时,改它算不算强制改 FR 的输出」**。
+ *  这条判据不补,下一轮还会在这里分裂。
+ *
+ *  `FR3×DP2` 是决定性格:它若删而 `FR3×DP1` 入表,FR3 出边只剩 →FR1/→FR3,
+ *  FR3 会退出环。所以本轮保持 `FR3 = [2,3]` 不动。
+ *
+ *  **本轮查出两处真缺陷:**
+ *   1. `tools/ad-matrix-gen.mts` 的 DP 表仍把 `prefetch.ts` 归 DP2,与 §12.11 的改判相反
+ *      —— 生成器每轮凭空产出 `FR5×DP2` 就是这个原因。**已修正**。
+ *   2. §12.9 判 `FR6×DP2` 时写的证据「零 import」是**假的**:`src/webSearch.ts:11`
+ *      import 了 `src/yahoo/yahooClient.ts` 的 `fetchWithTimeout`(DP2)。判决(非真)
+ *      仍成立,但理由是「该 wrapper 无策略」,不是「零 import」。
+ *
+ *  环未变:`{FR11,FR2,FR3,FR4,FR5,FR6,FR8}`。 */
+export const MATRIX_2026_11_28_R2R: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8],
+    FR3: [2, 3],
+    FR4: [1, 3, 4, 7],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 5, 7, 10],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
 /** 2026-11-28(十五):又删两格 —— `FR11×DP10` 与 `FR8×DP11`。34/99 = 34.3%。
  *
  *  `FR11×DP10`:唯一边是 `app/lib/runner.ts:7` import `createPipelineRunner`。

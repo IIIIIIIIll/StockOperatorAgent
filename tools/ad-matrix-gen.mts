@@ -14,7 +14,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MATRIX_2026_11_28_R2M, type DesignMatrix } from './ad-matrix.mts';
+import { MATRIX_2026_11_28_R2R, type DesignMatrix } from './ad-matrix.mts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -22,13 +22,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DP_MODULES: Array<readonly [number, RegExp]> = [
   [3, /^src\/yahoo\/composeYahoo\w*\.ts$/],
   [2, /^src\/(tdx|yahoo|eastmoney|news)\/.+\.ts$/],
-  [2, /^src\/(webCollect|applyCollected|collector|prefetch)\.ts$/],
+  // `prefetch.ts` 不在这里:§12.11 已把它判进 DP6(证据预抓,给信息面分析师用,全程不写 store)。
+  // 它留在 DP2 时,生成器每轮都会凭空产出 `FR5×DP2` / `FR6×DP2`。
+  [2, /^src\/(webCollect|applyCollected|collector)\.ts$/],
   [2, /^app\/lib\/(collectorSelection\.ts|proxies\.cjs)$/],
   [1, /^src\/market\.ts$|^app\/lib\/startGuards\.ts$/],
   [3, /^src\/(indicators|overview|reports|f10|adjust|chartData|stockNumbers|periods|dailyBars|billionsFormat)\.ts$/],
   [4, /^src\/(pipeline|prompt|stockInputs)\.ts$/],
   [5, /^src\/(agents|committee|roleSpecs)\.ts$/],
-  [6, /^src\/(llm|retry|toolLoop|webSearch|mcp|billionsClient|billionsTools)\.ts$/],
+  [6, /^src\/(llm|retry|toolLoop|webSearch|mcp|billionsClient|billionsTools|prefetch)\.ts$/],
   [7, /^src\/(store[\w-]*|metaKeys|lastRun|runHistory|storeOps)\.ts$|^app\/lib\/(runArchive|desktopBridge)\.ts$/],
   [8, /^src\/gates\.ts$/],
   [9, /^app\/(screens|components)\/.+\.tsx?$|^app\/App\.tsx$|^app\/hooks\/.+\.ts$/],
@@ -127,7 +129,7 @@ export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignM
 
 if (process.argv[1]?.endsWith('ad-matrix-gen.mts')) {
   const generated = generateMatrix();
-  const recorded = MATRIX_2026_11_28_R2M;
+  const recorded = MATRIX_2026_11_28_R2R;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
   let diffs = 0;
   console.log('FR    生成                    记录                   差异');
