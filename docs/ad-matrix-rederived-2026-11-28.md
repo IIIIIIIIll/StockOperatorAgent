@@ -1401,6 +1401,13 @@ readDemoDataText / isDemoData / readYahooProfileJson / readYahooAnnualJson
 - **FR9** 是源节点(dependants 为 0),削它的边不改变任何结构;
 - **核 `{FR6,FR11}`** 不再尝试(§12.22)。
 
+#### 5. 改完后的验证
+
+DataScreen 是本轮唯一改到的用户可见文件,所以单跑了一次演示构建的 web e2e:
+页面渲染 11124 字符 / 分析 3s / 7 个 chip / 抽屉 / 设置页 / 决策价位,控制台异常 **0**。
+全量单测 1216 通过。矩阵零漂移 —— 本轮没有动格子,只动了两条边的深度。
+
+
 
 
 
