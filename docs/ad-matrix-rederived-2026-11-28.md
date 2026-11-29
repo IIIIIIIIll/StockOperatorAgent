@@ -1632,6 +1632,50 @@ fs 后端有 load / 索引重建 / 汇总三条读正文的路径,IDB 一条。�
   也就是说新代码写出的信封正文**能进能出**,同库旧正文也一起读得到。这条本轮已关门。
 - 两个平台 × 三条市场链已全覆盖(沪深仅 Android:web 侧没有对应脚本)。
 
+### 12.29 矩阵对账:11 格全部早已裁定 —— 错的是**工具输出**,不是矩阵
+
+12.28 末尾我写了「7 / 9 行与生成器不一致」。三位评审各自独立查出:**这句话是工具
+的产物,不是矩阵的状态。** 实际情况:那 11 个格子全部躺在 `ADJUDICATED_ABSENT`
+里(`tools/ad-matrix.mts:353-365`),`test/ad-matrix.test.ts:109` 一直在用这张表对账
+并且**是绿的**。
+
+根因:两个命令行工具的比对段直接拿 `generateMatrix()` 去比 `R2W`,**没减掉裁定表**。
+于是每次跑都看到「生成多 [2,10]」这种字样,而它早已被逐条否过(每条都有理由)。
+
+#### 做了什么
+
+1. `tools/ad-matrix-gen.mts` 主块:先减 `ADJUDICATED_ABSENT` 再报差异。输出现在是
+   `未裁定的 FR 行: 0 / 9(已裁定 NOT-REAL 格: 11)`,有未裁定格子时退出码 1。
+2. 新增 `tools/ad-matrix-diff.mts`:不但减掉裁定,还把**每一格背后的 import 边**
+   摊开(`seed → target`),并回显裁定理由 —— 下次有人想推翻某个裁定,不用从
+   `grep` 开始。
+3. 测试仍全绿:`test/ad-matrix.test.ts` 8 例通过;`npm run typecheck` 双 tsconfig 通过。
+
+#### 三组评审的结论(均为 EXCLUDE,与既有裁定一致)
+
+| 分类 | 格子 | 结论 |
+|---|---|---|
+| 装配根 | FR11×DP2(5 条边)、FR11×DP10、FR9×DP2、FR9×DP6 | `runner.ts` / `useAnalysis.ts` 是接线点,配置面本身对 DP2/DP10 零 import |
+| 零策略工具 | FR2×DP6(`decodeEntities`)、FR6×DP2(`fetchWithTimeout`)、FR6×DP10(`safeProgress`)、FR8×DP10(`describeError`) | 与 `log.ts` / `timeout.ts` 同类:无分支/无 I/O/策略由调用方给 |
+| 渲染调用 | FR3×DP9、FR4×DP9(`fmtDate`/`fmtNumber`)、FR3×DP2(`quoteSummary` 的 `rawNum/rec/str`) | 只做格式化/载荷导航 |
+
+#### 两条值得留下的事实(评审挖出来的,不是原记录里的)
+
+1. **`src/format.ts` 不是叶子,是 DP9**。它的文件头自述「展示层叶子模块 … 零 import」,
+   但 `ad-matrix-gen` 的 DP9 正则把它归进 DP9(`:50`)。两种口径不能共存 —— 要么改自述,
+   要么把它挪进 LEAVES。**未裁定,留给下一轮**。
+2. **FR6×DP10 的旧证据是假的**。§12.15 写「四个种子对 progress 零引用」,而
+   `toolLoop.ts:10` 真的值 import 了 `safeProgress`。判决(EXCLUDE)仍成立,因为理由
+   换成了「注入的下沉口、措辞策略在 toolLoop 自己」—— 这条已在 `ADJUDICATED_ABSENT`
+   条目的理由里写明。
+
+#### 仍未裁的异议(如实留着)
+
+`parseAnalysisRun`(`src/runHistory.ts:116-133`)硬编码读 `stock_information` /
+`final_decision` 两个字段名 —— 那是 `FinalReport`(`src/events.ts`,DP10)的词表。
+给字段改名会迫使 FR8 改代码,属于「消费词表」型真依赖。这条上次就提出、一直没被裁定
+(不是被驳回)。要么收一格,要么给 runHistory 一个不依赖字面量字段名的适配层。
+
 
 
 

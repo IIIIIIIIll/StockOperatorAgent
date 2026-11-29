@@ -14,7 +14,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MATRIX_2026_11_28_R2W, type DesignMatrix } from './ad-matrix.mts';
+import { ADJUDICATED_ABSENT, MATRIX_2026_11_28_R2W, type DesignMatrix } from './ad-matrix.mts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -204,7 +204,26 @@ function resolveSpecifier(fromAbs: string, spec: string): string | null {
   return null;
 }
 
-/** 生成矩阵:行 = 实现面(种子 ∪ OVERLAY)的值 import 落到哪些 DP。 */
+/** 生成矩阵:行 = 实现面(种子 ∪ OVERLAY)的值 import 落到哪些 DP。 */export interface MatrixEdge { seed: string; target: string; dp: number }
+
+/** 某条 FR 的每一条**值 import 边**(seed → 目标模块 → 目标 DP)。
+ *  诊断用:生成行与记录行不一致时,靠它一格一格定位是哪条 import 造出来的 ——
+ *  否则只能猜“这格是不是真的”。 */
+export function edgesOf(fr: string, seeds: Record<string, string[]> = SEEDS): MatrixEdge[] {
+  const seedFiles = [...(seeds[fr] ?? []), ...(OVERLAY[fr] ?? []).map((o) => o.path)];
+  const out: MatrixEdge[] = [];
+  for (const seed of seedFiles) {
+    const abs = resolve(ROOT, seed);
+    for (const spec of importSpecifiers(abs)) {
+      const target = resolveSpecifier(abs, spec);
+      if (!target) continue;
+      const dp = dpOf(target);
+      if (dp !== null) out.push({ seed, target, dp });
+    }
+  }
+  return out;
+}
+
 export function generateMatrix(seeds: Record<string, string[]> = SEEDS): DesignMatrix {
   const rows: Record<string, number[]> = {};
   for (const [fr, ownSeeds] of Object.entries(seeds)) {
@@ -229,16 +248,26 @@ if (process.argv[1]?.endsWith('ad-matrix-gen.mts')) {
   const generated = generateMatrix();
   const recorded = MATRIX_2026_11_28_R2W;
   const frs = [...new Set([...Object.keys(generated.rows), ...Object.keys(recorded.rows)])].sort();
-  let diffs = 0;
+  let unexplained = 0;
+  let adjudicated = 0;
   console.log('FR    生成                    记录                   差异');
   for (const fr of frs) {
     const g = generated.rows[fr] ?? [];
     const r = recorded.rows[fr] ?? [];
+    // 2026-11-29:必须先减掉 `ADJUDICATED_ABSENT` 再报差异。旧版直接比
+    // “生成 vs 记录”,于是 11 个**已经逐条裁定为 NOT-REAL** 的格子在命令行里
+    // 反复显示为「生成多」—— 三次评审各自独立指出这一点(§12.29)。
     const onlyG = g.filter((d) => !r.includes(d));
+    const open = onlyG.filter((d) => !(`${fr}×DP${d}` in ADJUDICATED_ABSENT));
+    const ruled = onlyG.filter((d) => `${fr}×DP${d}` in ADJUDICATED_ABSENT);
     const onlyR = r.filter((d) => !g.includes(d));
-    if (onlyG.length || onlyR.length) diffs += 1;
-    const mark = onlyG.length || onlyR.length ? `生成多 [${onlyG}] 记录多 [${onlyR}]` : '✓';
+    adjudicated += ruled.length;
+    if (open.length || onlyR.length) unexplained += 1;
+    const mark = open.length || onlyR.length
+      ? `未裁定 [${open}] 记录多 [${onlyR}]`
+      : ruled.length ? `✓ (已有 ${ruled.length} 格裁定 NOT-REAL)` : '✓';
     console.log(`${fr.padEnd(5)} ${String(g).padEnd(24)} ${String(r).padEnd(22)} ${mark}`);
   }
-  console.log(`\n不一致的 FR 行: ${diffs} / ${frs.length}`);
+  console.log(`\n未裁定的 FR 行: ${unexplained} / ${frs.length}(已裁定 NOT-REAL 格: ${adjudicated})`);
+  if (unexplained > 0) process.exitCode = 1;
 }
