@@ -267,6 +267,30 @@ export const MATRIX_2026_11_27: DesignMatrix = {
  *  在这两格删掉后仍然成立。
  *
  *  `FR11×DP10` 目前也**无 import 级证据**,但未裁定 —— 如实留着,不当作真格。 */
+/** 2026-11-28(二十一):重构 step 2 —— **FR8×DP5 断开,核从 4 人变 2 人**。33/99 = 33.3%。
+ *
+ *  归档回放不再查角色注册表:装配层(`events.ts`)把 `nodeName` / `reviseNodeName` /
+ *  `managerNode` **快照**写进记录,`historyController` 只读数据。
+ *  于是 `FR8→FR5` 这条环边消失,SCC 从 `{FR5,FR6,FR8,FR11}` 变 `{FR6,FR11}`。
+ *
+ *  代价(已知且写在测试里):升级前落盘的归档/ lastRun 没有快照 → 回放时
+ *  chips 留空。不猜是有意的 —— 猜错会把别人的节点点亮。
+ *  恢复正文不受影响(events 照常从 opinions 重建)。 */
+export const MATRIX_2026_11_28_R2W: DesignMatrix = {
+  dpCount: 11,
+  rows: {
+    FR1: [1],
+    FR2: [1, 2, 3, 7, 8, 11],
+    FR3: [1, 3],
+    FR4: [1, 3, 4],
+    FR5: [4, 5, 6, 10, 11],
+    FR6: [3, 6, 11],
+    FR8: [1, 3, 7],
+    FR9: [1, 3, 5, 7, 9, 10, 11],
+    FR11: [6, 7, 11],
+  },
+};
+
 /** 2026-11-28(二十):重构 step 1 —— **FR4 退出核**。34/99 = 34.3%。
  *
  *  两格是被代码改动删掉的,不是被裁定删掉的:
@@ -829,7 +853,9 @@ function* permutations(n: number): Generator<number[]> {
 /** 某个列序下,行能否全部塞进 1..dpCount 的位置(分段装配可行性,不是三角化)。 */
 function fitsStagingOrder(matrix: DesignMatrix, order: readonly number[]): boolean {
   const pos = new Map<number, number>();
-  order.forEach((dp, i) => pos.set(dp, i + 1));
+  order.forEach((dp, i) => {
+    pos.set(dp, i + 1);
+  });
   const releaseTimes = Object.values(matrix.rows)
     .map((dps) => Math.max(...dps.map((dp) => pos.get(dp) ?? Number.POSITIVE_INFINITY)))
     .sort((a, b) => a - b);

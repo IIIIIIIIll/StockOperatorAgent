@@ -27,6 +27,8 @@ export interface AnalysisRun {
   stock_information: string;
   final_decision: string;
   opinions: Opinion[];
+  /** 经理节点快照(2026-11-28):回放“完成”标记不读注册表。 */
+  managerNode?: string;
 }
 
 /** 列表摘要(索引条目;只含渲染列表所需字段)。 */
@@ -132,6 +134,7 @@ export function parseAnalysisRun(value: unknown): AnalysisRun | null {
     stock_information: value.stock_information,
     final_decision: value.final_decision,
     opinions: value.opinions,
+    ...(typeof value.managerNode === 'string' ? { managerNode: value.managerNode } : {}),
   };
 }
 

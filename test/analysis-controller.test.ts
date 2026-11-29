@@ -156,9 +156,16 @@ describe('AnalysisController.bootstrap', () => {
       stock_information: '【采集数据】腾讯',
       final_decision: '持有',
       opinions: [
-        { key: 'bullish_opinions', tabTitle: '看涨观点', content: 'BULL' },
-        { key: 'bearish_opinions', tabTitle: '看跌观点', content: 'BEAR' },
+        {
+          key: 'bullish_opinions', tabTitle: '看涨观点', content: 'BULL',
+          nodeName: 'bullish_trader', reviseNodeName: 'bullish_revise',
+        },
+        {
+          key: 'bearish_opinions', tabTitle: '看跌观点', content: 'BEAR',
+          nodeName: 'bearish_trader', reviseNodeName: 'bearish_revise',
+        },
       ],
+      managerNode: 'investment_manager',
       at: '2026-08-22T10:00:00.000Z',
       mode: 'real' as const,
     };
@@ -186,6 +193,26 @@ describe('AnalysisController.bootstrap', () => {
     expect(s.lastRunAt).toEqual({ at: '2026-08-22T10:00:00.000Z', mode: 'real' });
     expect(s.dataVersion).toBe(1);
     expect(h.demoLoaded()).toBe(1); // 有缓存也先无条件载 demo(空库守卫在 runner 层)
+  });
+
+  it('旧归档没有角色快照 → chips 留空,不猜(迁移降级)', async () => {
+    // 2026-11-28(重构 step 2):回放或恢复不再查角色注册表,只读记录里的快照。
+    // 升级前落盘的记录没有 nodeName —— 宁可不点亮 chips,也不能拿别人的芯片点亮。
+    const h = makeHarness();
+    const legacy = {
+      ticker: '0700.HK',
+      stock_information: '【采集数据】腾讯',
+      final_decision: '持有',
+      opinions: [{ key: 'bullish_opinions', tabTitle: '看涨观点', content: 'BULL' }],
+      at: '2026-08-22T10:00:00.000Z',
+      mode: 'real' as const,
+    };
+    h.store.setMeta(LAST_RUN_KEY, JSON.stringify(legacy));
+
+    await h.ctrl.bootstrap();
+
+    expect(h.snap().statuses).toEqual({});
+    expect(h.snap().events.map((e) => e.type)).toEqual(['report']); // 正文照常恢复
   });
 
   it('无缓存 → 演示上下文生成 + 设置加载', async () => {

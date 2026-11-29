@@ -39,6 +39,15 @@ export interface Opinion {
   key: string;
   tabTitle: string;
   content: string;
+  /** 归档回放用的角色快照(2026-11-28,重构 step 2)。
+   *
+   *  为什么写进数据里:历史回放原先拿 `key` 去**当前**角色注册表查 `stateKey`,
+   *  再写 nodeName —— 那就是矩阵里的 `FR8×DP5`。改一个角色的 stateKey,
+   *  旧归档的状态芯片会静默消失。现在装配层(events.ts,手里本来就有注册表)
+   *  把词汇**快照**写进记录;回放只读数据。
+   *  旧归档没有这两个字段 → 回放不猜(状态留空),不抛错。 */
+  nodeName?: string;
+  reviseNodeName?: string;
 }
 
 export interface FinalReport {
@@ -46,6 +55,8 @@ export interface FinalReport {
   stock_information: string; // build_stock_information 输出（采集数据 Tab）
   final_decision: string;
   opinions: Opinion[]; // 各角色报告（含多空初稿+修订版）
+  /** 经理节点的归档快照(2026-11-28):回放“done 标记”不再读注册表。 */
+  managerNode?: string;
   /** true = 最终结论为空或占位兜底（收尾轮失败/空流）；消费方不得当作成功。 */
   degraded?: boolean;
 }
@@ -275,11 +286,23 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
           if (Array.isArray(v)) {
             for (const m of v as Array<{ content?: unknown }>) {
               if (typeof m?.content === 'string') {
-                opinions.push({ key: r.stateKey!, tabTitle: r.tabTitle!, content: m.content });
+                opinions.push({
+                  key: r.stateKey!,
+                  tabTitle: r.tabTitle!,
+                  content: m.content,
+                  nodeName: r.nodeName,
+                  reviseNodeName: r.reviseNodeName,
+                });
               }
             }
           } else if (typeof v === 'string' && r.kind !== 'manager') {
-            opinions.push({ key: r.stateKey!, tabTitle: r.tabTitle!, content: v });
+            opinions.push({
+              key: r.stateKey!,
+              tabTitle: r.tabTitle!,
+              content: v,
+              nodeName: r.nodeName,
+              reviseNodeName: r.reviseNodeName,
+            });
           }
         }
         const finalDecision = typeof values.final_decision === 'string' ? values.final_decision : '';
@@ -293,6 +316,7 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
             finalDecision === EXHAUSTED_NO_ANSWER_TEXT ||
             finalDecision === NO_CONCLUSION_TEXT,
           opinions,
+          managerNode: roles.find((r) => r.kind === 'manager')?.nodeName,
         };
         emitRun({ type: 'done', report });
         releaseRunning(); // done 路径复位:状态变可用,后续 run 正常执行

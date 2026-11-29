@@ -14,6 +14,8 @@ export interface LastRunRecord {
   stock_information: string;
   final_decision: string;
   opinions: Opinion[];
+  /** 经理节点快照(2026-11-28):回放不查注册表。旧缓存没有此字段 → chips 留空。 */
+  managerNode?: string;
   at: string; // ISO 完成时间
   mode: 'real' | 'demo';
 }
@@ -30,6 +32,7 @@ export function saveLastRun(
     stock_information: report.stock_information,
     final_decision: report.final_decision,
     opinions: report.opinions,
+    ...(report.managerNode ? { managerNode: report.managerNode } : {}),
     at,
     mode,
   };
@@ -63,6 +66,7 @@ export function loadLastRun(store: StoreLike): LastRunRecord | null {
     stock_information: rec.stock_information,
     final_decision: rec.final_decision,
     opinions: rec.opinions,
+    ...(typeof rec.managerNode === 'string' ? { managerNode: rec.managerNode } : {}),
     at: rec.at,
     mode: rec.mode,
   };

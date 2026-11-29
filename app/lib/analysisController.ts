@@ -425,6 +425,8 @@ export class AnalysisController {
         stock_information: last.stock_information,
         final_decision: last.final_decision,
         opinions: last.opinions,
+        // 2026-11-28(重构 step 2):经理快照随记录落下,回放不再查注册表
+        managerNode: last.managerNode,
         // 恢复路径同步市场:lastRun ticker 即 store 键(规范化产物),反推市场 →
         // 徽标/DataScreen 单位/下拉初始值一致(手动市场时代,恢复不停留默认 cn)
         market: marketOfStoreTicker(last.ticker) ?? s.market,

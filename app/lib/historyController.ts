@@ -15,7 +15,6 @@ import type { FinalReport } from '../../src/events.ts';
 import type { Market } from '../../src/market.ts';
 import { marketOfStoreTicker } from '../../src/market.ts';
 import type { RoleStatus } from '../../src/progress.ts';
-import { enabledRoles } from '../../src/committee.ts';
 import { loadLastRun } from '../../src/lastRun.ts';
 import { RUN_HISTORY_MIGRATED_KEY } from '../../src/metaKeys.ts';
 import {
@@ -282,6 +281,8 @@ export class RunHistoryController {
     stock_information: string;
     final_decision: string;
     opinions: AnalysisRun['opinions'];
+    /** 经理节点快照(2026-11-28):与 opinions[].nodeName 一起写进归档。 */
+    managerNode?: string;
     market: Market;
   }): void {
     const s = this.deps.state;
@@ -294,15 +295,16 @@ export class RunHistoryController {
       tabTitle: o.tabTitle,
       content: o.content,
     }));
+    // 归档回放只读**快照**,不查角色注册表(2026-11-28,重构 step 2)。
+    // 旧归档没有 nodeName → 不猜也不抛错(状态留空);这是刻意的降级:
+    // 猜错会把别人的芯片点亮,而 statuses 错一个就是“这次跑完了哪些环节”说错。
     const sts: Record<string, RoleStatus> = {};
     for (const o of body.opinions) {
-      const r = enabledRoles().find((x) => x.stateKey === o.key);
-      if (!r) continue;
-      if (r.reviseNodeName) sts[r.reviseNodeName] = 'done';
-      sts[r.nodeName] = 'done';
+      if (!o.nodeName) continue;
+      if (o.reviseNodeName) sts[o.reviseNodeName] = 'done';
+      sts[o.nodeName] = 'done';
     }
-    const manager = enabledRoles().find((r) => r.kind === 'manager');
-    if (manager && body.final_decision.trim()) sts[manager.nodeName] = 'done';
+    if (body.managerNode && body.final_decision.trim()) sts[body.managerNode] = 'done';
     s.statuses = sts;
     // R-01:归档正文是最终内容 —— 必须清掉实时流式分片,否则 ReportContent 的
     // `partial || fallback` 会让取消/失败那次运行残留的半截草稿盖住历史正文
@@ -328,6 +330,7 @@ export class RunHistoryController {
       stock_information: report.stock_information,
       final_decision: report.final_decision,
       opinions: report.opinions.map((o) => ({ ...o })),
+      ...(report.managerNode ? { managerNode: report.managerNode } : {}),
     };
     // 列表立即可见(不必等写盘/下一次 refresh)
     s.history = sortSummaries([toSummary(run), ...s.history]);

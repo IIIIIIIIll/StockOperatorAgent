@@ -256,8 +256,8 @@ describe('RunHistoryController.refreshHistory / deleteRuns', () => {
 //   2. 未知 stateKey → **静默丢弃**、不抛错(这就是 ranking §5 第 2 步提到的
 //      “roleSpecs 要求抛、historyController 静默 continue”的不一致;先钉住现状,
 //      改成快照回放时这两条会一起红,那正是预期的迁移信号)。
-describe('归档回放 × 角色注册表(FR8×DP5)', () => {
-  it('已注册的 stateKey → 对应角色节点被标 done', async () => {
+describe('归档回放 × 角色快照(原 FR8×DP5,已断)', () => {
+  it('记录带 nodeName 快照 → 对应角色节点被标 done', async () => {
     const role = enabledRoles().find((r) => r.kind !== 'manager' && r.stateKey);
     const stateKey = role?.stateKey;
     expect(role && stateKey, '注册表为空或没有带 stateKey 的角色').toBeTruthy();
@@ -265,7 +265,17 @@ describe('归档回放 × 角色注册表(FR8×DP5)', () => {
 
     const deps = makeDeps({
       runArchive: createMemoryRunArchive([
-        makeRun({ opinions: [{ key: stateKey, tabTitle: 'T', content: 'C' }] }),
+        makeRun({
+          opinions: [
+            {
+              key: stateKey,
+              tabTitle: 'T',
+              content: 'C',
+              nodeName: role.nodeName,
+              reviseNodeName: role.reviseNodeName,
+            },
+          ],
+        }),
       ]),
     });
     const ctl = new RunHistoryController(deps);
@@ -275,15 +285,30 @@ describe('归档回放 × 角色注册表(FR8×DP5)', () => {
     if (role.reviseNodeName) expect(deps.state.statuses[role.reviseNodeName]).toBe('done');
   });
 
-  it('未注册的 stateKey → 静默丢弃(现状;改成快照回放后这条件应改写)', async () => {
+  it('记录没有快照 → 不猜、不抛、chips 留空(旧归档降级)', async () => {
     const deps = makeDeps({
       runArchive: createMemoryRunArchive([
-        makeRun({ final_decision: '', opinions: [{ key: 'no_such_role', tabTitle: 'T', content: 'C' }] }),
+        makeRun({ opinions: [{ key: 'no_such_role', tabTitle: 'T', content: 'C' }] }),
       ]),
     });
     const ctl = new RunHistoryController(deps);
     await ctl.openRun('run-1');
 
     expect(deps.state.statuses).toEqual({});
+  });
+
+  it('经理快照仅在最终结论非空时标 done', async () => {
+    const deps = makeDeps({
+      runArchive: createMemoryRunArchive([
+        makeRun({ managerNode: 'investment_manager', final_decision: '持有' }),
+        makeRun({ id: 'run-2', managerNode: 'investment_manager', final_decision: '' }),
+      ]),
+    });
+    const ctl = new RunHistoryController(deps);
+    await ctl.openRun('run-1');
+    expect(deps.state.statuses.investment_manager).toBe('done');
+
+    await ctl.openRun('run-2');
+    expect(deps.state.statuses.investment_manager).toBeUndefined();
   });
 });
