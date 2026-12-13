@@ -791,9 +791,22 @@ async function handleTdxMcp(req, res, _fetch = fetch) {
 // 头白名单(S6 纪律,与 src/billionsClient.ts FORWARD 同名单:x-api-key/
 // content-type/accept);响应 JSON 透传(亿信非流式);redirect manual。
 const BILLIONS_TARGET_ORIGIN = 'https://openapi.billionsintelligence.com';
-/** 亿信代理:上游超时与响应体上限（P2 评审 2026-11-21）。
- *  超时对齐客户端 fast 模式的 25s；响应上限 8MB（正常 JSON 远小于此）。 */
-const BILLIONS_TIMEOUT_MS = 25_000;
+/** 亿信代理：每条路径的上游超时（ms）。
+ *
+ *  **必须 ≥ src/billionsClient.ts 对应路径的客户端超时**，否则代理先于客户端
+ *  掉断一个完全合法的长请求。原实现是一个全局 25s（对齐客户端的 fast 档），
+ *  13-12 浏览器实测暴露：fin_db 的 mode=deep 超过 25s 被代理回 504，而客户端给
+ *  fin_db 的预算是 120s —— 于是「上游明确建议改 deep」变成了必然失败。
+ *  fin_db 120s + 5s 余量；search/twitter 客户端 expert 档 120s 同理；fetch 90s。
+ *  注：代理超时只影响回包时机，上游不被打断（AbortSignal 只断本地等待）。
+ *  非白名单路径在更早处就 403 了，DEFAULT 仅作防御容错。 */
+const BILLIONS_TIMEOUT_BY_PATH = {
+  '/api/v1/fin_db': 125_000,
+  '/api/v2/search': 125_000,
+  '/api/v2/twitter/search': 125_000,
+  '/api/v2/fetch': 95_000,
+};
+const BILLIONS_DEFAULT_TIMEOUT_MS = 25_000;
 const BILLIONS_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 /** 读响应体并卡上限。超限 → 抛错（由调用方的 502/504 分支兜底），
@@ -867,14 +880,16 @@ async function handleBillionsProxy(req, res, _fetch = fetch) {
     }
     // P2（评审 2026-11-21）：本 handler 是唯一没有超时/大小上限的转发点 ——
     // 上游卡住就会一直挂着（其余 handler 都有 AbortSignal + 504 分支）。
-    // 用 25s 硬超时对齐亿信客户端的 fast 模式，超时回 504 而不是让客户端干等。
+    // 超时按路径取（见 BILLIONS_TIMEOUT_BY_PATH）：客户端给 fin_db/search 的
+    // 预算是 120s，旧的全局 25s 会把 deep 档合法长请求提前撞断。
     // 注意：_fetch 注入点保持原样，AbortSignal.timeout 由 undici/Node 提供。
+    const timeoutMs = BILLIONS_TIMEOUT_BY_PATH[path] ?? BILLIONS_DEFAULT_TIMEOUT_MS;
     const upstream = await _fetch(`${BILLIONS_TARGET_ORIGIN}${path}${query}`, {
       method: 'POST',
       headers: forwardHeaders,
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(BILLIONS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     // 整体缓冲（亿信响应是 JSON，非流式），但必须有上限：否则一个超大/
     // 慢速响应就能把渲染进程堆吃光。
@@ -898,7 +913,7 @@ async function handleBillionsProxy(req, res, _fetch = fetch) {
       JSON.stringify({
         error: {
           message: timedOut
-            ? `亿信代理超时(${BILLIONS_TIMEOUT_MS}ms)`
+            ? `亿信代理超时(${(BILLIONS_TIMEOUT_BY_PATH[path] ?? BILLIONS_DEFAULT_TIMEOUT_MS)}ms)`
             : `亿信代理转发失败:${String(err?.message ?? err)}`,
         },
       }),

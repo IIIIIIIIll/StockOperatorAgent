@@ -972,6 +972,22 @@ describe('proxies.cjs /billions-proxy(F5 亿信 CORS 根治)', () => {
     expect(JSON.parse(res.calls[0].body)).toHaveProperty('error.message');
     expect(res.calls[0].body).toContain('亿信代理转发失败');
   });
+
+  it('超时按路径：fin_db/search 125s、fetch 95s（原全局 25s 会撞断 fin_db deep 档）', async () => {
+    const captured: number[] = [];
+    const orig = AbortSignal.timeout;
+    const never = new AbortController().signal;
+    AbortSignal.timeout = (ms: number) => { captured.push(ms); return never; };
+    try {
+      const ok = async () => ({ status: 200, headers: { get: () => 'application/json' }, body: null, text: async () => '{}' });
+      for (const p of ['/billions-proxy/api/v1/fin_db', '/billions-proxy/api/v2/search', '/billions-proxy/api/v2/fetch']) {
+        await handleBillionsProxy(fakeReq('{}', { 'x-api-key': 'k' }, p), fakeRes(), ok);
+      }
+    } finally {
+      AbortSignal.timeout = orig;
+    }
+    expect(captured).toEqual([125_000, 125_000, 95_000]);
+  });
 });
 
 describe('proxies.cjs /news-feed(Google News RSS 同源代理)', () => {
