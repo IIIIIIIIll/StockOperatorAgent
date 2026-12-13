@@ -20,6 +20,7 @@ import {
 } from '../src/billionsTools.ts';
 import type { BillionsClient } from '../src/billionsClient.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { assembleTools } from '../app/lib/runner.ts';
 
 // 能力开关面读 config(getCapabilitySwitches,未注入时 fromEnv 反推 DISABLED
 // 键)。用例修改 env 后须同步;beforeEach 从干净 env 反推全开默认态。
@@ -474,6 +475,39 @@ describe('makeBillionsEntityTool', () => {
       apiKey: KEY, client: fakeClient({ extractAndAlign: async () => { throw new Error('429'); } }),
     })!;
     expect(await bad.invoke({ query: 'q' })).toBe('（亿信实体抽取失败：429）');
+  });
+});
+
+describe('assembleTools 亿信工具接线（trader 绑定面）', () => {
+  it('有 key + 开关全开 → 五件套全部进工具列表', () => {
+    const names = assembleTools({ billionsApiKey: 'k' })
+      .map((t) => t.name)
+      .filter((n) => n.startsWith('billions_'));
+    expect(names).toEqual([
+      'billions_search', 'billions_twitter', 'billions_fetch',
+      'billions_industry_graph', 'billions_entity',
+    ]);
+  });
+
+  it('无 key → 亿信工具全不出现（主闸）', () => {
+    const names = assembleTools({}).map((t) => t.name);
+    expect(names.filter((n) => n.startsWith('billions_'))).toEqual([]);
+  });
+
+  it('caps 注入到 GRAPH/ENTITY（上限并非只有 env 一条路）', async () => {
+    let graphCalls = 0;
+    const client = fakeClient({
+      ominigraphSearch: async () => {
+        graphCalls += 1;
+        return { data: { status: 'ok', columns: ['a'], rows: [['x']] } };
+      },
+    });
+    // assembleTools 不接受 client 注入，这里直接验证工厂的 cap 路径
+    const { makeBillionsIndustryGraphTool } = await import('../src/billionsTools.ts');
+    const tool = makeBillionsIndustryGraphTool({ apiKey: KEY, client, maxCallsByCap: { GRAPH: 1 } })!;
+    await tool.invoke({ question: 'q1' });
+    await tool.invoke({ question: 'q2' });
+    expect(graphCalls).toBe(1);
   });
 });
 
