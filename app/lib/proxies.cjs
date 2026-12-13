@@ -787,7 +787,7 @@ async function handleTdxMcp(req, res, _fetch = fetch) {
 // (预检 204 有、实际响应无,08-29 实证),浏览器直连被 CORS 拦截(status 0/
 // Failed to fetch)→ 同源代理转发(BillionsClient 经 makeProxyBillionsFetch
 // 走本端点,src/billionsClient.ts)。固定 host openapi.billionsintelligence.com
-// + path 白名单四端点 → 零 SSRF 面(目标不可由客户端指向其他 host)。
+// + path 白名单 → 零 SSRF 面(目标不可由客户端指向其他 host)。
 // 头白名单(S6 纪律,与 src/billionsClient.ts FORWARD 同名单:x-api-key/
 // content-type/accept);响应 JSON 透传(亿信非流式);redirect manual。
 const BILLIONS_TARGET_ORIGIN = 'https://openapi.billionsintelligence.com';
@@ -805,6 +805,11 @@ const BILLIONS_TIMEOUT_BY_PATH = {
   '/api/v2/search': 125_000,
   '/api/v2/twitter/search': 125_000,
   '/api/v2/fetch': 95_000,
+  // 产业图谱：13-12 实测一次 supply 查询 25.7s，留足余量（客户端 125s）
+  '/api/v2/ominigraphsearch/query': 125_000,
+  // 实体抽取：上游规范建议客户端不低于 300s（长文本分块并发）。
+  // 注：Node 的 server.requestTimeout 管的是“收全请求”而非响应时长。
+  '/api/v2/findataea/extract_and_align': 300_000,
 };
 const BILLIONS_DEFAULT_TIMEOUT_MS = 25_000;
 const BILLIONS_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -833,7 +838,15 @@ async function readCappedText(response, maxBytes) {
   }
   return Buffer.concat(chunks).toString('utf8');
 }
-const BILLIONS_ALLOWED_PATHS = new Set(['/api/v1/fin_db', '/api/v2/search', '/api/v2/twitter/search', '/api/v2/fetch']);
+const BILLIONS_ALLOWED_PATHS = new Set([
+  '/api/v1/fin_db',
+  '/api/v2/search',
+  '/api/v2/twitter/search',
+  '/api/v2/fetch',
+  // 13-12 补：产业图谱问数与实体抽取对齐（两接口均已在本账号开通）
+  '/api/v2/ominigraphsearch/query',
+  '/api/v2/findataea/extract_and_align',
+]);
 const BILLIONS_FORWARD_HEADERS = new Set(['x-api-key', 'content-type', 'accept']);
 
 async function handleBillionsProxy(req, res, _fetch = fetch) {
@@ -855,7 +868,7 @@ async function handleBillionsProxy(req, res, _fetch = fetch) {
     }
     if (!BILLIONS_ALLOWED_PATHS.has(path)) {
       res.writeHead(403, { 'Content-Type': 'application/json', ...SEC_HEADERS });
-      res.end(JSON.stringify({ error: `亿信代理路径被拒:${path}(白名单四端点)` }));
+      res.end(JSON.stringify({ error: `亿信代理路径被拒:${path}(不在白名单)` }));
       return;
     }
     // W2 同款:请求体超 MAX_BODY_BYTES → 413 并终止读取

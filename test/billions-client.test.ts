@@ -401,3 +401,52 @@ describe('makeProxyBillionsFetch(F5 web 亿信 CORS 同源代理)', () => {
     }
   });
 });
+
+describe('BillionsClient 产业图谱 / 实体抽取（13-12 新增）', () => {
+  it('ominigraphSearch：question + module 缺省 auto；选项入 payload', async () => {
+    const { fake, calls } = makeFakeFetch(() => ({ status: 200, body: { success: true, data: { status: 'ok' } } }));
+    const client = new BillionsClient({ fetch: fake, apiKey: 'k' });
+    await client.ominigraphSearch('宁德时代的上游供应商');
+    await client.ominigraphSearch('某公司产能', { module: 'capacity', reportPeriod: '2024H1', limit: 5, includeGraph: true });
+    expect(calls[0].url).toBe(`${BILLIONS_BASE}/v2/ominigraphsearch/query`);
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ question: '宁德时代的上游供应商', module: 'auto' });
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      question: '某公司产能', module: 'capacity', report_period: '2024H1', limit: 5, include_graph: true,
+    });
+  });
+
+  it('ominigraphSearch：422 clarification_needed 不抛错（absorb），候选主体交调用方', async () => {
+    const body = { success: false, code: 42201, data: { status: 'clarification_needed', candidates: { 宁德: [] } } };
+    const { fake } = makeFakeFetch(() => ({ status: 422, body }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.ominigraphSearch('宁德')).resolves.toEqual(body);
+  });
+
+  it('ominigraphSearch：其余 422（无 status 标记）照常归一化抛错', async () => {
+    const { fake } = makeFakeFetch(() => ({ status: 422, body: { code: 40000, message: 'question 为空' } }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.ominigraphSearch('')).rejects.toMatchObject({ statusCode: 422, code: '40000' });
+  });
+
+  it('extractAndAlign：payload + 成功返回', async () => {
+    const { fake, calls } = makeFakeFetch(() => ({ status: 200, body: { success: true, code: 200, result: [] } }));
+    const client = new BillionsClient({ fetch: fake });
+    await client.extractAndAlign('文本');
+    await client.extractAndAlign('文本', { entityList: ['机构-公司'], modelName: 'qwen' });
+    expect(calls[0].url).toBe(`${BILLIONS_BASE}/v2/findataea/extract_and_align`);
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ query: '文本' });
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ query: '文本', entity_list: ['机构-公司'], model_name: 'qwen' });
+  });
+
+  it('extractAndAlign：code != 200 → 抛错（不把业务失败当空结果）', async () => {
+    const { fake } = makeFakeFetch(() => ({ status: 200, body: { result: null, code: 40300, message: '权限不足' } }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.extractAndAlign('文本')).rejects.toThrow('亿信 API 业务失败：权限不足');
+  });
+
+  it('extractAndAlign：result 非数组 → 抛错', async () => {
+    const { fake } = makeFakeFetch(() => ({ status: 200, body: { success: true, result: null } }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.extractAndAlign('文本')).rejects.toThrow('result 非数组');
+  });
+});

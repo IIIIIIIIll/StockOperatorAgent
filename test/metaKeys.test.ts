@@ -57,10 +57,12 @@ describe('caps 默认值单一来源', () => {
       searchMax: BILLIONS_DEFAULT_MAX.SEARCH,
       twitterMax: BILLIONS_DEFAULT_MAX.TWITTER,
       fetchMax: BILLIONS_DEFAULT_MAX.FETCH,
+      graphMax: BILLIONS_DEFAULT_MAX.GRAPH,
+      entityMax: BILLIONS_DEFAULT_MAX.ENTITY,
     });
   });
 
-  it('业务契约钉死:search 3 / twitter 2 / fetch 3(env BILLIONS_{CAP}_MAX_CALLS 默认面)', () => {
-    expect(BILLIONS_DEFAULT_MAX).toEqual({ SEARCH: 3, TWITTER: 2, FETCH: 3 });
+  it('业务契约钉死:search 3 / twitter 2 / fetch 3 / graph 2 / entity 2(env BILLIONS_{CAP}_MAX_CALLS 默认面)', () => {
+    expect(BILLIONS_DEFAULT_MAX).toEqual({ SEARCH: 3, TWITTER: 2, FETCH: 3, GRAPH: 2, ENTITY: 2 });
   });
 });

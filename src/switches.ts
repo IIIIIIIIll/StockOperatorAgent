@@ -32,6 +32,8 @@ export interface CapabilitySwitches {
   search: boolean; // 搜索
   twitter: boolean; // 社交平台
   fetch: boolean; // 数据抓取
+  graph: boolean; // 产业图谱问数(ominigraphsearch)
+  entity: boolean; // 实体抽取对齐(findataea)
   analyst: boolean; // 信息面分析师
 }
 
@@ -45,12 +47,14 @@ let current: CapabilitySwitches | null = null;
  *  import 它 —— 形成 committee ↔ agents 循环(committee 已 import agents 的 7 个
  *  角色类)。该循环已直接造成一次线上回归(动态 import 绕循环 → Expo dev bundle
  *  失败,2026-08-15)。谓词只需 getCapabilitySwitches(),搬到这里彻底断开。 */
-type CapabilityFlag = 'findb' | 'search' | 'twitter' | 'fetch' | 'analyst';
+type CapabilityFlag = 'findb' | 'search' | 'twitter' | 'fetch' | 'graph' | 'entity' | 'analyst';
 const BILLIONS_CAP_FIELD: Record<string, CapabilityFlag> = {
   FINDB: 'findb',
   SEARCH: 'search',
   TWITTER: 'twitter',
   FETCH: 'fetch',
+  GRAPH: 'graph',
+  ENTITY: 'entity',
   ANALYST: 'analyst',
 };
 
@@ -88,6 +92,8 @@ export function fromEnv(): CapabilitySwitches {
     search: enabled('BILLIONS_SEARCH_DISABLED'),
     twitter: enabled('BILLIONS_TWITTER_DISABLED'),
     fetch: enabled('BILLIONS_FETCH_DISABLED'),
+    graph: enabled('BILLIONS_GRAPH_DISABLED'),
+    entity: enabled('BILLIONS_ENTITY_DISABLED'),
     analyst: enabled('BILLIONS_ANALYST_DISABLED'),
   };
 }

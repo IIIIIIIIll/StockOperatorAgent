@@ -101,6 +101,31 @@ export interface FetchDocOptions {
   maxChars?: number | null;
 }
 
+/** 产业图谱（ominigraphsearch）查询模块。 */
+export type IndustryModule = 'supply' | 'capacity' | 'operation' | 'auto';
+
+/** 产业图谱问数选项（POST /v2/ominigraphsearch/query）。 */
+export interface IndustryGraphOptions {
+  /** supply 供应链 / capacity 产能产量 / operation 经营 / auto 自动路由。
+   *  缺省**显式传 'auto'**（服务端不传时默认 supply，对 agent 太窄）。 */
+  module?: IndustryModule;
+  /** 报告期：YYYY-MM-DD / YYYY / FY2024 / YYYYH1|H2|Q1..Q4；缺省由服务端解析。 */
+  reportPeriod?: string | null;
+  /** 行数上限（服务端默认 100，硬上限 1000）。 */
+  limit?: number | null;
+  /** 是否返回图谱子图 data.graph（服务端默认 false）。 */
+  includeGraph?: boolean | null;
+}
+
+/** 实体抽取对齐选项（POST /v2/findataea/extract_and_align）。 */
+export interface ExtractAlignOptions {
+  /** 实体类型；不传/空 → 上游默认全 11 类。取值
+   *  机构-公司/机构-政府/机构-其他/机构-代码/自然人/行业/概念/指数/时间/产品/技术。 */
+  entityList?: string[] | null;
+  /** 推理模型名（服务端默认 qwen；无明确需求不要传）。 */
+  modelName?: string | null;
+}
+
 export const BILLIONS_BASE = 'https://openapi.billionsintelligence.com/api';
 
 /** 同源代理 fetch(web 端亿信 CORS 根治):亿信实际 POST 响应不带
@@ -151,12 +176,19 @@ const _FIN_DB_PATH = '/v1/fin_db';
 const _SEARCH_PATH = '/v2/search';
 const _TWITTER_PATH = '/v2/twitter/search';
 const _FETCH_PATH = '/v2/fetch';
+const _OMINIGRAPH_PATH = '/v2/ominigraphsearch/query';
+const _FINDATAEA_PATH = '/v2/findataea/extract_and_align';
 
 // 客户端超时（毫秒）按档位：fast 25s / advanced 70s / expert 120s
 // （未知档位回退 fast）。
 const _MODE_TIMEOUTS: Record<string, number> = { fast: 25_000, advanced: 70_000, expert: 120_000 };
 const FIN_DB_TIMEOUT = 120_000;
 const FETCH_TIMEOUT = 90_000;
+/** 产业图谱问数：上游超时上限 120s。13-12 实测一次 supply 查询 25.7s，
+ *  已在旧代理 25s 上限边缘 —— 客户端给足余量。 */
+const OMINIGRAPH_TIMEOUT = 125_000;
+/** 实体抽取：上游建议客户端超时不低于 300s（长文本分块并发处理）。 */
+const FINDATAEA_TIMEOUT = 300_000;
 
 export class BillionsClient {
   private readonly _fetch: FetchLike;
@@ -185,11 +217,16 @@ export class BillionsClient {
    * 网络/连接/超时异常 → BillionsApiError(statusCode=null)；HTTP 非 2xx →
    * 取 body error/code 作 code；2xx 但 `success === false`（上游超时等业务
    * 失败语义）→ 同样归一化。
+   *
+   * @param absorb 例外通道：某些非 2xx 响应体仍含可操作信息（ominigraphsearch
+   *   的 422 clarification_needed 带 data.candidates，丢掉就只能重问），
+   *   返回 true → 原样返回 body 而不抛错。仅该端点显式启用。
    */
   private async _post(
     path: string,
     payload: Record<string, unknown>,
     timeoutMs: number,
+    absorb?: (status: number, data: Record<string, unknown> | null) => boolean,
   ): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this._apiKey) headers['X-API-KEY'] = this._apiKey;
@@ -218,6 +255,8 @@ export class BillionsClient {
         ? (data as Record<string, unknown>)
         : null;
     if (resp.status < 200 || resp.status >= 300) {
+      // 例外通道（见 absorb 参数）：体里带可操作分支信息时交给调用方处理。
+      if (dataObj !== null && absorb?.(resp.status, dataObj)) return dataObj;
       // 错误体形态不统一（见 parseErrorBody）：旧实现只读 error/code，网关
       // 拒绝型 403 于是降级成 “HTTP 403” 一句空话，丢掉唯一有用的原因。
       const { code, message } = parseErrorBody(dataObj);
@@ -332,5 +371,77 @@ export class BillionsClient {
     if (opts.page !== undefined && opts.page !== null) payload['page'] = opts.page;
     if (opts.maxChars !== undefined && opts.maxChars !== null) payload['max_chars'] = opts.maxChars;
     return this._post(_FETCH_PATH, payload, FETCH_TIMEOUT);
+  }
+
+  /** 产业图谱问数（v2/ominigraphsearch/query；同步，客户端超时 125s）。
+   *
+   *  响应为 `{success, code, message, data}`，data 扁平：结果表格在
+   *  `data.columns` + `data.rows`（不是 data.table），另带
+   *  `data.status`（ok / clarification_needed / unsupported / rejected / failed）
+   *  与可选 `data.graph`。
+   *
+   *  **非 2xx 的例外**：`clarification_needed`（422 / 42201，实体歧义）与
+   *  `unsupported`（422 / 42202，超出图谱范围）都带可操作信息（`data.candidates`
+   *  / `data.message`）—— 丢弃就只能盲目重问。因此这两类 422 原样返回 body
+   *  交调用方格式化（absorb 通道），其余错误照常归一化。
+   *
+   *  @return 响应 JSON dict（含 data.status 字段 —— 调用方必须先看它）
+   *  @throws BillionsApiError 失败归一化（调用方降级）
+   */
+  async ominigraphSearch(
+    question: string,
+    opts: IndustryGraphOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = {
+      question,
+      // 服务端不传 module 时默认 supply，对 agent 太窄 → 显式 auto 路由。
+      module: opts.module ?? 'auto',
+    };
+    if (opts.reportPeriod) payload['report_period'] = opts.reportPeriod;
+    if (opts.limit !== undefined && opts.limit !== null) payload['limit'] = opts.limit;
+    if (opts.includeGraph !== undefined && opts.includeGraph !== null) {
+      payload['include_graph'] = opts.includeGraph;
+    }
+    return this._post(_OMINIGRAPH_PATH, payload, OMINIGRAPH_TIMEOUT, (status, data) => {
+      if (status !== 422) return false;
+      const inner = data?.['data'];
+      if (typeof inner !== 'object' || inner === null || Array.isArray(inner)) return false;
+      const st = (inner as Record<string, unknown>)['status'];
+      return st === 'clarification_needed' || st === 'unsupported';
+    });
+  }
+
+  /** 金融实体抽取与归一化对齐（v2/findataea/extract_and_align；超时 300s）。
+   *
+   *  响应包封为 `{success, result, code, message}`。与其它端点不同：**成功判定
+   *  不只看 success** —— 规范要求 HTTP 2xx 且 code == 200 且 result 为数组才算
+   *  成功（`result: []` 是合法空结果，仍计费）。本方法就地做这三条校验，
+   *  不合规即抛错，避免把业务失败当空结果交给模型。
+   *
+   *  @return 响应 JSON dict（result[] 为 {type, mention, norm[]} 实体项）
+   *  @throws BillionsApiError 失败归一化（调用方降级）
+   */
+  async extractAndAlign(
+    query: string,
+    opts: ExtractAlignOptions = {},
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { query };
+    if (opts.entityList && opts.entityList.length) payload['entity_list'] = opts.entityList;
+    if (opts.modelName) payload['model_name'] = opts.modelName;
+    const data = await this._post(_FINDATAEA_PATH, payload, FINDATAEA_TIMEOUT);
+    // code 缺失时不当作失败（实测成功响应带 success:true 且可能无 code 字段）。
+    const code = data['code'];
+    if (code !== undefined && code !== null && String(code) !== '200') {
+      const msg = data['message'];
+      throw new BillionsApiError(
+        `亿信 API 业务失败：${typeof msg === 'string' && msg ? msg : String(code)}`,
+        String(code),
+        200,
+      );
+    }
+    if (!Array.isArray(data['result'])) {
+      throw new BillionsApiError('亿信 API 业务失败：result 非数组', null, 200);
+    }
+    return data;
   }
 }

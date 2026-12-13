@@ -31,6 +31,8 @@ const SWITCH_ROWS: Array<{ key: keyof SettingsState['switches']; label: string; 
   { key: 'search', label: '亿信 · 搜索(SEARCH)', group: 'capability' },
   { key: 'twitter', label: '亿信 · 社交平台(TWITTER)', group: 'capability' },
   { key: 'fetch', label: '亿信 · 数据抓取(FETCH)', group: 'capability' },
+  { key: 'graph', label: '亿信 · 产业图谱(GRAPH)', group: 'capability' },
+  { key: 'entity', label: '亿信 · 实体抽取(ENTITY)', group: 'capability' },
   { key: 'analyst', label: '亿信 · 信息面分析师(ANALYST)', group: 'capability' },
 ];
 
@@ -39,6 +41,8 @@ const CAP_ROWS: Array<{ key: keyof SettingsState['caps']; label: string }> = [
   { key: 'searchMax', label: '亿信搜索(SEARCH)调用上限' },
   { key: 'twitterMax', label: '亿信社交(TWITTER)调用上限' },
   { key: 'fetchMax', label: '亿信抓取(FETCH)调用上限' },
+  { key: 'graphMax', label: '亿信产业图谱(GRAPH)调用上限' },
+  { key: 'entityMax', label: '亿信实体抽取(ENTITY)调用上限' },
 ];
 
 export default function SettingsPanel({ onSettingsChange, probeReachability }: Props) {
@@ -135,6 +139,22 @@ export default function SettingsPanel({ onSettingsChange, probeReachability }: P
   // keyboardShouldPersistTaps='handled':键盘弹出时第一次点保存/开关会被 RN 默认
   // 'never' 吞掉去收键盘(用户以为按钮坏了);web 端 RNW 无此分支,原生才生效。
   // 评审 2026-11-09 P2。
+  //
+  // 渲染派生值:纯计算,输出与原嵌套三元逐字一致 —— 拆平只为避开三层嵌套与
+  // 否定包裹的 JSX 分支（可读性）。
+  let saveLabel = '保存配置';
+  if (reach === 'checking') saveLabel = '检测中…';
+  else if (!keysComplete) saveLabel = `缺少 ${missing.join('/')}`;
+
+  let reachLine: React.ReactElement | null = null;
+  if (reach === 'checking') {
+    reachLine = <Text style={styles.muted}>正在检测 LLM 可达性…</Text>;
+  } else if (reach !== 'idle') {
+    reachLine = reach.ok
+      ? <Text style={styles.ok}>✓ LLM 可达({reach.message})</Text>
+      : <Text style={styles.error}>✗ LLM 不可达:{reach.message}</Text>;
+  }
+
   return (
     <ScrollView style={styles.container} keyboardShouldPersistTaps="handled">
       {/* 标题不在此渲染:抽屉二级页标题栏已给「← 设置 ✕」,再写一遍就是重复 */}
@@ -159,22 +179,14 @@ export default function SettingsPanel({ onSettingsChange, probeReachability }: P
           accessibilityLabel="保存 LLM 配置"
           accessibilityState={{ disabled: !keysComplete || reach === 'checking' }}
         >
-          <Text style={styles.buttonText}>{reach === 'checking' ? '检测中…' : keysComplete ? '保存配置' : `缺少 ${missing.join('/')}`}</Text>
+          <Text style={styles.buttonText}>{saveLabel}</Text>
         </Pressable>
-        {!keysComplete ? (
+        {keysComplete ? null : (
           <Text style={styles.error}>✗ 三键不齐——无法保存,LLM 不可用。缺失:{missing.join(' / ')}</Text>
-        ) : null}
+        )}
 
         {/* 可达性监测结果 */}
-        {reach === 'checking' ? (
-          <Text style={styles.muted}>正在检测 LLM 可达性…</Text>
-        ) : reach !== 'idle' ? (
-          reach.ok ? (
-            <Text style={styles.ok}>✓ LLM 可达({reach.message})</Text>
-          ) : (
-            <Text style={styles.error}>✗ LLM 不可达:{reach.message}</Text>
-          )
-        ) : null}
+        {reachLine}
       </View>
 
       {/* ── 2. 外部服务密钥(可选)──────────────────────────────── */}
@@ -205,7 +217,7 @@ export default function SettingsPanel({ onSettingsChange, probeReachability }: P
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>能力开关</Text>
         <Text style={styles.muted}>下次分析生效;设置自动保存,重启后保留。</Text>
-        {!settings.keys.billionsApiKey.trim() ? <Text style={styles.warn}>未配置亿信 API Key —— 亿信能力不可用,能力开关置灰。</Text> : null}
+        {settings.keys.billionsApiKey.trim() ? null : <Text style={styles.warn}>未配置亿信 API Key —— 亿信能力不可用,能力开关置灰。</Text>}
         {settings.keys.billionsApiKey.trim() && !settings.switches.billionsMaster ? <Text style={styles.warn}>亿信总闸已关 —— 能力开关置灰。</Text> : null}
         {SWITCH_ROWS.map((row) => {
           const disabled = row.group === 'capability' && billionsGreyed;

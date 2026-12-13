@@ -16,6 +16,8 @@ export interface SwitchState {
   search: boolean; // 搜索
   twitter: boolean; // 社交平台
   fetch: boolean; // 数据抓取
+  graph: boolean; // 产业图谱问数(ominigraphsearch)
+  entity: boolean; // 实体抽取对齐(findataea)
   analyst: boolean; // 信息面分析师
 }
 
@@ -24,6 +26,8 @@ export interface CapsState {
   searchMax: number; // 默认 3
   twitterMax: number; // 默认 2
   fetchMax: number; // 默认 3
+  graphMax: number; // 默认 2
+  entityMax: number; // 默认 2
 }
 
 export interface KeysState {
@@ -45,7 +49,7 @@ export interface SettingsState {
 
 const DEFAULT_SWITCHES: SwitchState = {
   tdxMcp: true, webSearch: true, billionsMaster: true,
-  findb: true, search: true, twitter: true, fetch: true, analyst: true,
+  findb: true, search: true, twitter: true, fetch: true, graph: true, entity: true, analyst: true,
 };
 
 // caps 默认值单一来源 = billionsTools.BILLIONS_DEFAULT_MAX（UI 面板默认与
@@ -55,6 +59,8 @@ const DEFAULT_CAPS: CapsState = {
   searchMax: BILLIONS_DEFAULT_MAX.SEARCH,
   twitterMax: BILLIONS_DEFAULT_MAX.TWITTER,
   fetchMax: BILLIONS_DEFAULT_MAX.FETCH,
+  graphMax: BILLIONS_DEFAULT_MAX.GRAPH,
+  entityMax: BILLIONS_DEFAULT_MAX.ENTITY,
 };
 
 /** caps 归一:越界/非整数 → 对应默认值,与运行时 normalizeMaxCalls 同口径。
@@ -65,6 +71,8 @@ function sanitizeCaps(caps: CapsState): CapsState {
     searchMax: normalizeMaxCalls(caps.searchMax, DEFAULT_CAPS.searchMax),
     twitterMax: normalizeMaxCalls(caps.twitterMax, DEFAULT_CAPS.twitterMax),
     fetchMax: normalizeMaxCalls(caps.fetchMax, DEFAULT_CAPS.fetchMax),
+    graphMax: normalizeMaxCalls(caps.graphMax, DEFAULT_CAPS.graphMax),
+    entityMax: normalizeMaxCalls(caps.entityMax, DEFAULT_CAPS.entityMax),
   };
 }
 
@@ -228,6 +236,8 @@ export function switchesToCapabilities(s: SettingsState): CapabilitySwitches {
     search: s.switches.search,
     twitter: s.switches.twitter,
     fetch: s.switches.fetch,
+    graph: s.switches.graph,
+    entity: s.switches.entity,
     analyst: s.switches.analyst,
   };
 }

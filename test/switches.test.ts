@@ -18,13 +18,16 @@ import { defaultSettings, switchesToCapabilities } from '../app/lib/settings.ts'
 
 const ALL_TRUE: CapabilitySwitches = {
   tdxMcp: true, webSearch: true, webSearchMaxCalls: 5, billions: true,
-  findb: true, search: true, twitter: true, fetch: true, analyst: true,
+  findb: true, search: true, twitter: true, fetch: true, graph: true, entity: true, analyst: true,
 };
+
+const ALL_TOOLS = ['billions_search', 'billions_twitter', 'billions_fetch', 'billions_industry_graph', 'billions_entity'];
 
 const DISABLED_KEYS = [
   'TDX_MCP_DISABLED', 'WEB_SEARCH_DISABLED', 'BILLIONS_DISABLED',
   'BILLIONS_FINDB_DISABLED', 'BILLIONS_SEARCH_DISABLED', 'BILLIONS_TWITTER_DISABLED',
-  'BILLIONS_FETCH_DISABLED', 'BILLIONS_ANALYST_DISABLED', 'TDX_MCP_ENABLED',
+  'BILLIONS_FETCH_DISABLED', 'BILLIONS_GRAPH_DISABLED', 'BILLIONS_ENTITY_DISABLED',
+  'BILLIONS_ANALYST_DISABLED', 'TDX_MCP_ENABLED',
 ] as const;
 
 const saved: Record<string, string | undefined> = {};
@@ -69,7 +72,7 @@ describe('fromEnv:旧 DISABLED 语义反推(与旧 envDisabledBool 逐位等价)
     for (const k of DISABLED_KEYS) process.env[k] = v;
     expect(fromEnv()).toEqual({
       tdxMcp: false, webSearch: false, webSearchMaxCalls: 5, billions: false,
-      findb: false, search: false, twitter: false, fetch: false, analyst: false,
+      findb: false, search: false, twitter: false, fetch: false, graph: false, entity: false, analyst: false,
     });
   });
 
@@ -149,30 +152,39 @@ describe('消费点两态(每开关 false/true)', () => {
     expect(billionsEnabled('FINDB')).toBe(true);
   });
 
-  // search / twitter / fetch → makeBillionsTools 绑定面
-  it('search:false → 无 search 工具;true → 三件套', () => {
+  // search / twitter / fetch / graph / entity → makeBillionsTools 绑定面
+  it('search:false → 无 search 工具;true → 五件套', () => {
     setCapabilitySwitches({ ...ALL_TRUE, search: false });
     expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name))
-      .toEqual(['billions_twitter', 'billions_fetch']);
+      .toEqual(['billions_twitter', 'billions_fetch', 'billions_industry_graph', 'billions_entity']);
     setCapabilitySwitches(ALL_TRUE);
     expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name))
-      .toEqual(['billions_search', 'billions_twitter', 'billions_fetch']);
+      .toEqual(ALL_TOOLS);
   });
 
-  it('twitter:false → 无 twitter 工具;true → 三件套', () => {
+  it('twitter:false → 无 twitter 工具;true → 五件套', () => {
     setCapabilitySwitches({ ...ALL_TRUE, twitter: false });
     expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name))
-      .toEqual(['billions_search', 'billions_fetch']);
+      .toEqual(['billions_search', 'billions_fetch', 'billions_industry_graph', 'billions_entity']);
     setCapabilitySwitches(ALL_TRUE);
-    expect(makeBillionsTools({ apiKey: 'k' })).toHaveLength(3);
+    expect(makeBillionsTools({ apiKey: 'k' })).toHaveLength(5);
   });
 
-  it('fetch:false → 无 fetch 工具;true → 三件套', () => {
+  it('fetch:false → 无 fetch 工具;true → 五件套', () => {
     setCapabilitySwitches({ ...ALL_TRUE, fetch: false });
     expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name))
-      .toEqual(['billions_search', 'billions_twitter']);
+      .toEqual(['billions_search', 'billions_twitter', 'billions_industry_graph', 'billions_entity']);
     setCapabilitySwitches(ALL_TRUE);
-    expect(makeBillionsTools({ apiKey: 'k' })).toHaveLength(3);
+    expect(makeBillionsTools({ apiKey: 'k' })).toHaveLength(5);
+  });
+
+  it('graph:false / entity:false → 各自工具不绑定;true → 绑定', () => {
+    setCapabilitySwitches({ ...ALL_TRUE, graph: false, entity: false });
+    expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name)).toEqual([
+      'billions_search', 'billions_twitter', 'billions_fetch',
+    ]);
+    setCapabilitySwitches(ALL_TRUE);
+    expect(makeBillionsTools({ apiKey: 'k' }).map((t) => t.name)).toEqual(ALL_TOOLS);
   });
 
   // analyst → informationAnalystEnabled(委员会信息面分析师注册谓词)

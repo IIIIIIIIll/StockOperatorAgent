@@ -19,6 +19,8 @@ export const BILLIONS_DEFAULT_MAX: Record<BillionsCapKey, number> = {
   SEARCH: 3,
   TWITTER: 2,
   FETCH: 3,
+  GRAPH: 2,
+  ENTITY: 2,
 };
 
 /** 亿信响应 result[].content[] 条目收集（非 dict 脏条目跳过，字段缺失容错）。
@@ -26,9 +28,9 @@ export const BILLIONS_DEFAULT_MAX: Record<BillionsCapKey, number> = {
 // P3(评审 2026-11-09):三个格式化函数已抽到 src/billionsFormat.ts(与 agents.ts
 // 的信息面预抓路径共用一份实现,此前两处已双向分叉)。这里重导出保持本模块公共
 // API 与既有测试不变。
-import { collectContentItems, formatSearchItem, formatTweetItem } from './billionsFormat.ts';
+import { collectContentItems, formatEntities, formatIndustryGraph, formatSearchItem, formatTweetItem } from './billionsFormat.ts';
 
-export { collectContentItems, formatSearchItem, formatTweetItem };
+export { collectContentItems, formatEntities, formatIndustryGraph, formatSearchItem, formatTweetItem };
 
 /** search 响应 → 带标题的 Markdown 列表；无有效条目 → 占位文本（不 raise）。 */
 export function summarizeSearchResults(data: Record<string, unknown>): string {
@@ -86,8 +88,8 @@ async function cappedCall(
   }
 }
 
-/** 亿信能力键（对齐 env BILLIONS_{CAP}_MAX_CALLS 与 settings.caps 三值）。 */
-export type BillionsCapKey = 'SEARCH' | 'TWITTER' | 'FETCH';
+/** 亿信能力键（对齐 env BILLIONS_{CAP}_MAX_CALLS 与 settings.caps 五值）。 */
+export type BillionsCapKey = 'SEARCH' | 'TWITTER' | 'FETCH' | 'GRAPH' | 'ENTITY';
 
 interface BillionsToolOpts {
   /** 测试注入点（house style 无 mock 框架）——BillionsClient 形状。 */
@@ -316,14 +318,116 @@ export function makeBillionsFetchTool(opts: BillionsToolOpts = {}): ToolLike | u
   };
 }
 
-/** 亿信工具三件套（按各自开关 + 主闸 key 过滤）；全部关/无 key → 空数组。 */
+const INDUSTRY_MODULES = ['supply', 'capacity', 'operation', 'auto'] as const;
+
+const GRAPH_SCHEMA = {
+  type: 'object',
+  properties: {
+    question: { type: 'string', description: '自然语言问数（如“宁德时代的上游供应商有哪些”），最长 500 字' },
+    module: {
+      type: 'string',
+      enum: [...INDUSTRY_MODULES],
+      description: 'supply 供应链 / capacity 产能产量 / operation 经营指标 / auto 自动路由（默认）',
+    },
+    report_period: { type: 'string', description: '报告期：YYYY-MM-DD / YYYY / FY2024 / YYYYH1|H2|Q1–Q4；缺省取最新报告期' },
+    limit: { type: 'number', description: '返回行数上限（默认 20，最大 1000）' },
+  },
+  required: ['question'],
+};
+
+/** 构造亿信产业图谱问数工具；开关关/无 key → undefined。
+ *  服务端单次查询可达 25s+（13-12 实测），工具超时 125s。 */
+export function makeBillionsIndustryGraphTool(opts: BillionsToolOpts = {}): ToolLike | undefined {
+  if (!billionsCapEnabled('GRAPH', opts.apiKey)) return undefined;
+  const maxCalls = maxCallsFor('GRAPH', opts.maxCallsByCap?.GRAPH ?? opts.maxCalls);
+  const calls = [0];
+  return {
+    name: 'billions_industry_graph',
+    description: '亿信产业图谱问数：查企业供应链上下游、股权任职、产能产量与经营指标，返回结构化表格（非新闻）。适用于“某公司的供应商/客户是谁”“某产品产能多少”“某公司某年的经营数据”这类产业链问题 —— 网页/新闻检索回答不了。module 选 supply 供应链 / capacity 产能产量 / operation 经营 / auto 自动路由。若返回“实体不唯一”，改用更具体的主体名或带上证券代码重问。单次调用较慢（可能 20s 以上），单次 run 内调用有次数上限。',
+    schema: GRAPH_SCHEMA,
+    invoke: async (args: Record<string, unknown>) => {
+      const client = makeClient(opts);
+      return cappedCall(
+        calls, maxCalls,
+        '（已达本次运行产业图谱查询上限（{max_calls} 次），请聚焦最关键的问题再查）',
+        '（亿信产业图谱失败：{exc}）',
+        '亿信 ominigraphsearch 查询失败:',
+        async () => {
+          const moduleArg = argStr(args, 'module');
+          const module = moduleArg && (INDUSTRY_MODULES as readonly string[]).includes(moduleArg)
+            ? (moduleArg as typeof INDUSTRY_MODULES[number])
+            : undefined;
+          const data = await client.ominigraphSearch(String(args.question ?? ''), {
+            module,
+            reportPeriod: argStr(args, 'reportPeriod', 'report_period'),
+            limit: argNum(args, 'limit') ?? 20,
+          });
+          return formatIndustryGraph(data);
+        },
+      );
+    },
+  };
+}
+
+const ENTITY_TYPES = [
+  '机构-公司', '机构-政府', '机构-其他', '机构-代码', '自然人',
+  '行业', '概念', '指数', '时间', '产品', '技术',
+] as const;
+
+const ENTITY_SCHEMA = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', description: '待抽取的金融文本（新闻/公告/研报段落或问题）' },
+    entity_list: {
+      type: 'array',
+      items: { type: 'string', enum: [...ENTITY_TYPES] },
+      description: '只抽这些类型；不传 → 全部 11 类',
+    },
+  },
+  required: ['query'],
+};
+
+/** 构造亿信实体抽取/对齐工具；开关关/无 key → undefined。 */
+export function makeBillionsEntityTool(opts: BillionsToolOpts = {}): ToolLike | undefined {
+  if (!billionsCapEnabled('ENTITY', opts.apiKey)) return undefined;
+  const maxCalls = maxCallsFor('ENTITY', opts.maxCallsByCap?.ENTITY ?? opts.maxCalls);
+  const calls = [0];
+  return {
+    name: 'billions_entity',
+    description: '亿信金融实体抽取与归一化：从一段文本中识别人名/公司/行业/概念/指数/时间等 11 类实体，并把可对齐的实体落到股票代码（wind_code）、指数代码与申万行业分类。适用于辨认新闻或公告里提到的主体到底对应哪只股票。只做识别与对齐，不返回行情或财务数据。单次 run 内调用有次数上限，超限返回占位提示。',
+    schema: ENTITY_SCHEMA,
+    invoke: async (args: Record<string, unknown>) => {
+      const client = makeClient(opts);
+      return cappedCall(
+        calls, maxCalls,
+        '（已达本次运行实体抽取上限（{max_calls} 次），请聚焦最关键的文本再抽）',
+        '（亿信实体抽取失败：{exc}）',
+        '亿信 findataea 抽取失败:',
+        async () => {
+          const raw = args.entity_list ?? args.entityList;
+          const entityList = Array.isArray(raw)
+            ? raw.map((x) => String(x)).filter((x) => x !== '')
+            : undefined;
+          const data = await client.extractAndAlign(String(args.query ?? ''), { entityList });
+          return formatEntities(data);
+        },
+      );
+    },
+  };
+}
+
+/** 亿信工具五件套（按各自开关 + 主闸 key 过滤）；全部关/无 key → 空数组。 */
 export function makeBillionsTools(opts: BillionsToolOpts = {}): ToolLike[] {
   const tools: ToolLike[] = [];
   const search = makeBillionsSearchTool(opts);
   const twitter = makeBillionsTwitterTool(opts);
   const fetch = makeBillionsFetchTool(opts);
+  const graph = makeBillionsIndustryGraphTool(opts);
+  const entity = makeBillionsEntityTool(opts);
   if (search) tools.push(search);
   if (twitter) tools.push(twitter);
   if (fetch) tools.push(fetch);
+  if (graph) tools.push(graph);
+  if (entity) tools.push(entity);
   return tools;
 }

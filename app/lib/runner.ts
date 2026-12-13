@@ -323,7 +323,7 @@ export function assembleTools(
   const billions = makeBillionsTools({
     apiKey: keys.billionsApiKey || undefined,
     ...(billionsFetch ? { fetch: billionsFetch } : {}),
-    ...(caps ? { maxCallsByCap: { SEARCH: caps.searchMax, TWITTER: caps.twitterMax, FETCH: caps.fetchMax } } : {}),
+    ...(caps ? { maxCallsByCap: { SEARCH: caps.searchMax, TWITTER: caps.twitterMax, FETCH: caps.fetchMax, GRAPH: caps.graphMax, ENTITY: caps.entityMax } } : {}),
   });
   tools.push(...billions);
   return tools;

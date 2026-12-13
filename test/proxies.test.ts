@@ -973,20 +973,29 @@ describe('proxies.cjs /billions-proxy(F5 亿信 CORS 根治)', () => {
     expect(res.calls[0].body).toContain('亿信代理转发失败');
   });
 
-  it('超时按路径：fin_db/search 125s、fetch 95s（原全局 25s 会撞断 fin_db deep 档）', async () => {
+  it('超时按路径：fin_db/search/graph 125s、fetch 95s、findataea 300s（原全局 25s 会撞断 fin_db deep）', async () => {
     const captured: number[] = [];
     const orig = AbortSignal.timeout;
     const never = new AbortController().signal;
     AbortSignal.timeout = (ms: number) => { captured.push(ms); return never; };
     try {
       const ok = async () => ({ status: 200, headers: { get: () => 'application/json' }, body: null, text: async () => '{}' });
-      for (const p of ['/billions-proxy/api/v1/fin_db', '/billions-proxy/api/v2/search', '/billions-proxy/api/v2/fetch']) {
-        await handleBillionsProxy(fakeReq('{}', { 'x-api-key': 'k' }, p), fakeRes(), ok);
+      for (const p of [
+        '/billions-proxy/api/v1/fin_db',
+        '/billions-proxy/api/v2/search',
+        '/billions-proxy/api/v2/fetch',
+        '/billions-proxy/api/v2/ominigraphsearch/query',
+        '/billions-proxy/api/v2/findataea/extract_and_align',
+      ]) {
+        const res = fakeRes();
+        await handleBillionsProxy(fakeReq('{}', { 'x-api-key': 'k' }, p), res, ok);
+        // 同时翊住白名单：两条新路径若未列入会在更早处 403
+        expect(res.calls[0].status).toBe(200);
       }
     } finally {
       AbortSignal.timeout = orig;
     }
-    expect(captured).toEqual([125_000, 125_000, 95_000]);
+    expect(captured).toEqual([125_000, 125_000, 95_000, 125_000, 300_000]);
   });
 });
 

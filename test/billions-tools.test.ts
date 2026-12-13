@@ -4,10 +4,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   collectContentItems,
+  formatEntities,
   formatFetch,
+  formatIndustryGraph,
   formatSearchItem,
   formatTweetItem,
+  makeBillionsEntityTool,
   makeBillionsFetchTool,
+  makeBillionsIndustryGraphTool,
   makeBillionsSearchTool,
   makeBillionsTools,
   makeBillionsTwitterTool,
@@ -51,6 +55,24 @@ function fakeClient(overrides: Partial<BillionsClient> = {}): BillionsClient {
       }],
     }),
     fetchDoc: async () => ({ title: '公告全文', content: '这是全文内容。'.repeat(200) }),
+    ominigraphSearch: async () => ({
+      success: true,
+      data: {
+        status: 'ok',
+        module: 'supply',
+        columns: ['供应商', '销售额', '币种'],
+        rows: [['宁德时代', 100, 'CNY'], ['比亚迪', 50, 'CNY']],
+        periods: ['2024-12-31'],
+        truncated: false,
+      },
+    }),
+    extractAndAlign: async () => ({
+      success: true,
+      result: [
+        { type: '机构-公司', mention: '宁德时代', norm: [{ '宁德时代': [{ wind_code: '300750.SZ', industry: '电力设备-电池' }] }] },
+        { type: '自然人', mention: '曾毓群', norm: [] },
+      ],
+    }),
     ...overrides,
   } as unknown as BillionsClient;
 }
@@ -277,6 +299,184 @@ describe('makeBillionsFetchTool', () => {
   });
 });
 
+describe('formatIndustryGraph（产业图谱表格 + status 状态机）', () => {
+  const okBody = {
+    success: true,
+    data: {
+      status: 'ok', module: 'supply',
+      columns: ['供应商', '销售额'], rows: [['宁德时代', 100], ['比亚迪', 50]],
+      periods: ['2024-12-31'], truncated: false,
+    },
+  };
+
+  it('ok → 分节头带 module + Markdown 表格 + 口径脚注', () => {
+    const out = formatIndustryGraph(okBody);
+    expect(out).toContain('【亿信产业图谱·supply】');
+    expect(out).toContain('| 供应商 | 销售额 |');
+    expect(out).toContain('| 宁德时代 | 100 |');
+    expect(out).toContain('报告期 2024-12-31');
+    expect(out).toContain('币种');
+  });
+
+  it('行数超上限 → 只画前 20 行并注明总数', () => {
+    const rows = Array.from({ length: 30 }, (_, i) => [`c${i}`, i]);
+    const out = formatIndustryGraph({ data: { status: 'ok', module: 'supply', columns: ['名', '值'], rows } });
+    expect(out).toContain('c19');
+    expect(out).not.toContain('c20');
+    expect(out).toContain('共 30 行，仅显示前 20 行');
+  });
+
+  it('单元格里的竖线与换行被转义（不破表）', () => {
+    const out = formatIndustryGraph({ data: { status: 'ok', columns: ['a', 'b'], rows: [['x|y', 'p\nq']] } });
+    expect(out).toContain('x\\|y');
+    expect(out).not.toContain('p\nq');
+  });
+
+  it('clarification_needed → 列出候选主体 + 提示重问（不是表格）', () => {
+    const out = formatIndustryGraph({
+      success: false,
+      data: { status: 'clarification_needed', module: 'supply', candidates: { 宁德: [{ name: '宁德时代', stock_code: '300750.SZ' }] } },
+    });
+    expect(out).toContain('实体不唯一');
+    expect(out).toContain('宁德时代(300750.SZ)');
+    expect(out).toContain('证券代码');
+    expect(out).not.toContain('|');
+  });
+
+  it('unsupported / rejected / failed → 带原因，不出表格', () => {
+    for (const status of ['unsupported', 'rejected', 'failed']) {
+      const out = formatIndustryGraph({ data: { status, module: 'capacity', message: '超出图谱范围' } });
+      expect(out).toContain(status);
+      expect(out).toContain('超出图谱范围');
+      expect(out).not.toContain('|');
+    }
+  });
+
+  it('缺 data / 无行 → 可读占位（不 raise）', () => {
+    expect(formatIndustryGraph({})).toContain('响应缺少 data');
+    expect(formatIndustryGraph({ data: { status: 'ok', columns: ['a'], rows: [] } })).toContain('无数据行');
+    expect(formatIndustryGraph({ data: { status: 'ok', columns: [], rows: [['x']] } })).toContain('无数据行');
+  });
+});
+
+describe('formatEntities（findataea 实体列表）', () => {
+  it('实体 + 代码 + 行业；norm 空数组 → 标注未对齐', () => {
+    const out = formatEntities({
+      result: [
+        { type: '机构-公司', mention: '宁德时代', norm: [{ 宁德时代: [{ wind_code: '300750.SZ', industry: '电力设备-电池' }] }] },
+        { type: '自然人', mention: '曾毓群', norm: [] },
+      ],
+    });
+    expect(out.startsWith('【亿信实体抽取】')).toBe(true);
+    expect(out).toContain('宁德时代（机构-公司）→ 300750.SZ · 电力设备-电池');
+    expect(out).toContain('曾毓群（自然人）（未对齐到标准主数据）');
+  });
+
+  it('空 result 是合法空结果（与失败区分）；result 非数组 → 失败占位', () => {
+    expect(formatEntities({ result: [] })).toContain('未识别到实体');
+    expect(formatEntities({ result: null })).toContain('失败');
+  });
+
+  it('脏条目（非 dict / 缺 mention）跳过', () => {
+    const out = formatEntities({ result: ['junk', null, { type: '行业' }, { mention: '银行', type: '行业' }] });
+    expect(out).toContain('银行（行业）');
+    expect(out).not.toContain('junk');
+  });
+});
+
+describe('makeBillionsIndustryGraphTool', () => {
+  it('成功 → 【亿信产业图谱】；默认 module=auto、limit=20 透传', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const client = fakeClient({
+      ominigraphSearch: async (_q: string, o: any) => {
+        seen.push(o);
+        return { data: { status: 'ok', module: 'supply', columns: ['供应商'], rows: [['宁德时代']] } };
+      },
+    });
+    const tool = makeBillionsIndustryGraphTool({ apiKey: KEY, client })!;
+    expect(tool.name).toBe('billions_industry_graph');
+    const out = await tool.invoke({ question: '宁德时代的上游供应商' }) as string;
+    expect(out).toContain('【亿信产业图谱');
+    expect(seen[0]).toMatchObject({ module: undefined, limit: 20 });
+  });
+
+  it('module 白名单外的值 → 不透传（避免上游 422）', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const client = fakeClient({
+      ominigraphSearch: async (_q: string, o: any) => { seen.push(o); return { data: { status: 'ok', columns: ['a'], rows: [['x']] } }; },
+    });
+    const tool = makeBillionsIndustryGraphTool({ apiKey: KEY, client })!;
+    await tool.invoke({ question: 'q', module: 'bogus' });
+    expect(seen[0].module).toBeUndefined();
+  });
+
+  it('调用硬上限 + 失败降级占位', async () => {
+    const client = fakeClient({ ominigraphSearch: async () => ({ data: { status: 'ok', columns: ['a'], rows: [['x']] } }) });
+    const tool = makeBillionsIndustryGraphTool({ apiKey: KEY, client, maxCalls: 1 })!;
+    await tool.invoke({ question: 'q1' });
+    const second = await tool.invoke({ question: 'q2' }) as string;
+    expect(second).toContain('已达本次运行产业图谱查询上限（1 次）');
+
+    const bad = makeBillionsIndustryGraphTool({
+      apiKey: KEY, client: fakeClient({ ominigraphSearch: async () => { throw new Error('超时'); } }),
+    })!;
+    expect(await bad.invoke({ question: 'q' })).toBe('（亿信产业图谱失败：超时）');
+  });
+
+  it('开关关（GRAPH disabled）→ undefined', () => {
+    process.env.BILLIONS_GRAPH_DISABLED = '1';
+    try {
+      syncSwitches();
+      expect(makeBillionsIndustryGraphTool({ apiKey: KEY, client: fakeClient() })).toBeUndefined();
+    } finally {
+      delete process.env.BILLIONS_GRAPH_DISABLED;
+      syncSwitches();
+    }
+  });
+});
+
+describe('makeBillionsEntityTool', () => {
+  it('成功 → 【亿信实体抽取】；entity_list 透传', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const client = fakeClient({
+      extractAndAlign: async (_q: string, o: any) => {
+        seen.push(o);
+        return { result: [{ type: '机构-公司', mention: '宁德时代', norm: [] }] };
+      },
+    });
+    const tool = makeBillionsEntityTool({ apiKey: KEY, client })!;
+    expect(tool.name).toBe('billions_entity');
+    const out = await tool.invoke({ query: '宁德时代公告', entity_list: ['机构-公司', ''] }) as string;
+    expect(out).toContain('【亿信实体抽取】');
+    expect(out).toContain('宁德时代');
+    expect(seen[0]).toMatchObject({ entityList: ['机构-公司'] });
+  });
+
+  it('非数组 entity_list → 不透传；不传 → undefined', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const client = fakeClient({
+      extractAndAlign: async (_q: string, o: any) => { seen.push(o); return { result: [] }; },
+    });
+    const tool = makeBillionsEntityTool({ apiKey: KEY, client })!;
+    await tool.invoke({ query: 'q', entity_list: '机构-公司' });
+    await tool.invoke({ query: 'q' });
+    expect(seen[0].entityList).toBeUndefined();
+    expect(seen[1].entityList).toBeUndefined();
+  });
+
+  it('调用硬上限 + 失败降级占位', async () => {
+    const client = fakeClient({ extractAndAlign: async () => ({ result: [] }) });
+    const tool = makeBillionsEntityTool({ apiKey: KEY, client, maxCalls: 1 })!;
+    await tool.invoke({ query: 'q1' });
+    expect(await tool.invoke({ query: 'q2' })).toContain('已达本次运行实体抽取上限（1 次）');
+
+    const bad = makeBillionsEntityTool({
+      apiKey: KEY, client: fakeClient({ extractAndAlign: async () => { throw new Error('429'); } }),
+    })!;
+    expect(await bad.invoke({ query: 'q' })).toBe('（亿信实体抽取失败：429）');
+  });
+});
+
 describe('makeBillionsTools', () => {
   it('三件套按开关过滤；无 key → 空数组', () => {
     const prevKey = process.env.BILLIONS_API_KEY;
@@ -288,9 +488,12 @@ describe('makeBillionsTools', () => {
     }
   });
 
-  it('有 key 且开关开 → 3 个工具', () => {
+  it('有 key 且开关开 → 5 个工具', () => {
     const tools = makeBillionsTools({ apiKey: KEY, client: fakeClient() });
-    expect(tools.map((t) => t.name)).toEqual(['billions_search', 'billions_twitter', 'billions_fetch']);
+    expect(tools.map((t) => t.name)).toEqual([
+      'billions_search', 'billions_twitter', 'billions_fetch',
+      'billions_industry_graph', 'billions_entity',
+    ]);
   });
 });
 
