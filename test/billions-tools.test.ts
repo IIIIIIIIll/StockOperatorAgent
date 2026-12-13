@@ -121,7 +121,7 @@ describe('formatFetch', () => {
     expect(formatFetch({ title: 'T', content: 'abc' })).toBe('【亿信网页全文】T\nabc');
     expect(formatFetch({ content: '' })).toBe('（亿信全文抓取失败：无返回内容）');
     const long = formatFetch({ title: 'T', content: 'x'.repeat(4000) });
-    expect(long).toContain('（内容过长，已截断至前 3000 字符）');
+    expect(long).toContain('（内容过长，已截断至前 3000 字符；如需后续内容，再调一次并传 page=<下一页>）');
     expect(long.length).toBeLessThan(4000);
   });
 });
@@ -177,6 +177,31 @@ describe('makeBillionsSearchTool', () => {
     const out = await tool.invoke({ query: 'q' }) as string;
     expect(out).toBe('（亿信检索失败：上游 500）');
   });
+
+  it('新增可选面 snake_case 透传：source 传闻/社交 + timeout + published_* + content_type/channel', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const client = fakeClient({
+      search: async (_q: string, o: any) => { seen.push(o); return { result: [{ content: [{ title: 't', link: 'https://x' }] }] }; },
+    });
+    const tool = makeBillionsSearchTool({ apiKey: KEY, client })!;
+    await tool.invoke({
+      query: 'q', source: 'rumour', timeout: '90',
+      published_after: '2026-11-01', published_before: '2026-11-30', content_type: 'answer', channel: '@chan',
+    });
+    expect(seen[0]).toMatchObject({
+      source: 'rumour', timeoutSeconds: 90,
+      publishedAfter: '2026-11-01', publishedBefore: '2026-11-30', contentType: 'answer', channel: '@chan',
+    });
+  });
+
+  it('schema source 枚举含 18 值（含 rumour 与社交平台）', () => {
+    const tool = makeBillionsSearchTool({ apiKey: KEY, client: fakeClient() })!;
+    const enumVals = (tool.schema as any).properties.source.enum as string[];
+    expect(enumVals).toHaveLength(18);
+    for (const v of ['rumour', 'twitter', 'weibo', 'zhihu', 'wechat_mp', 'reddit', 'lemon8']) {
+      expect(enumVals).toContain(v);
+    }
+  });
 });
 
 describe('makeBillionsTwitterTool', () => {
@@ -213,6 +238,42 @@ describe('makeBillionsFetchTool', () => {
     const tool = makeBillionsFetchTool({ apiKey: KEY, client })!;
     const out = await tool.invoke({ doc_id: 'x' }) as string;
     expect(out).toBe('（亿信全文抓取失败：403 SOURCE_NOT_LICENSED）');
+  });
+
+  it('研报/纪要全文：doc_id + source + keyword + public_image_url 透传', async () => {
+    let seen: Record<string, unknown> = {};
+    const client = fakeClient({
+      fetchDoc: async (o: any) => { seen = o; return { title: '研报', content: '正文' }; },
+    });
+    const tool = makeBillionsFetchTool({ apiKey: KEY, client })!;
+    const out = await tool.invoke({
+      doc_id: '42', source: 'report', keyword: '产能', public_image_url: true,
+    }) as string;
+    expect(seen).toMatchObject({ docId: '42', source: 'report', keyword: '产能', publicImageUrl: true });
+    expect(out).toContain('【亿信网页全文】研报');
+  });
+
+  it('public_image_url 非布尔 → 不透传（避免字符串 "1" 入 payload）', async () => {
+    let seen: Record<string, unknown> = {};
+    const client = fakeClient({
+      fetchDoc: async (o: any) => { seen = o; return { content: '正文' }; },
+    });
+    const tool = makeBillionsFetchTool({ apiKey: KEY, client })!;
+    await tool.invoke({ doc_id: '42', source: 'report', public_image_url: '1' });
+    expect(seen['publicImageUrl']).toBeUndefined();
+  });
+
+  it('分页参数：page/max_chars 在 schema 且透传（此前 client 支持但工具层不可达）', async () => {
+    let seen: Record<string, unknown> = {};
+    const client = fakeClient({
+      fetchDoc: async (o: any) => { seen = o; return { content: '正文' }; },
+    });
+    const tool = makeBillionsFetchTool({ apiKey: KEY, client })!;
+    const props = (tool.schema as any).properties;
+    expect(props).toHaveProperty('page');
+    expect(props).toHaveProperty('max_chars');
+    await tool.invoke({ doc_id: '42', source: 'report', page: '2', max_chars: '6000' });
+    expect(seen).toMatchObject({ page: 2, maxChars: 6000 });
   });
 });
 

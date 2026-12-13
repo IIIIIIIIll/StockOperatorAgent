@@ -253,12 +253,13 @@ describe('亿信 client 注入接线（C1:committee deps → 分析师预抓）'
       // CommitteeDeps 已无 billionsClient 字段,本用例钉的就是这个新契约。
       { materials: prefetchMaterials('600036', { client }) },
     );
-    // 预抓顺序三源 → twitter（agent 级素材断言见 agents.test.ts；此处证明
-    // 委员会不改写、不重建地把它交给分析师）
+    // 预抓顺序四源 → twitter（agent 级素材断言见 agents.test.ts；此处证明
+    // 委员会不改写、不重建地把它交给分析师）。12-13 补 rumour 第 4 源。
     expect(calls.map((c) => [c.method, c.query])).toEqual([
       ['search', '600036 公告'],
       ['search', '600036 券商研报'],
       ['search', '600036 最新新闻'],
+      ['search', '600036 传闻'],
       ['twitterSearch', '600036 最新市场讨论'],
     ]);
     expect(final.information_analysis).toBe('INFO_REPORT');

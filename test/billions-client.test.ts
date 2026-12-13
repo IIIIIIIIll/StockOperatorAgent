@@ -109,6 +109,38 @@ describe('BillionsClient 成功路径（2xx + success:true → 返回 body 原�
     expect(JSON.parse(String(calls[1].init?.body))).toEqual({ doc_id: 'd-1' });
     expect(JSON.parse(String(calls[2].init?.body))).toEqual({});
   });
+
+  it('search 新增可选面：timeout/content_type/channel/published_after/published_before（缺省不传）', async () => {
+    const { fake, calls } = makeFakeFetch(() => ({ status: 200, body: { success: true } }));
+    const client = new BillionsClient({ fetch: fake });
+    await client.search('q', { source: 'weibo', timeoutSeconds: 90, publishedAfter: '2026-11-01' });
+    await client.search('q', { contentType: 'answer', channel: '@chan', publishedBefore: '2026-11-30' });
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      query: 'q', source: 'weibo', search_mode: 'fast', count: 10, timeout: 90, published_after: '2026-11-01',
+    });
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      query: 'q', source: 'web', search_mode: 'fast', count: 10,
+      content_type: 'answer', channel: '@chan', published_before: '2026-11-30',
+    });
+  });
+
+  it('fin_db mode：缺省不传（服务端默认 fast）；显式 deep 入 payload', async () => {
+    const { fake, calls } = makeFakeFetch(() => ({ status: 200, body: { success: true } }));
+    const client = new BillionsClient({ fetch: fake });
+    await client.finDb('q');
+    await client.finDb('q', 'auto', 'deep');
+    expect(JSON.parse(String(calls[0].init?.body))).not.toHaveProperty('mode');
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ query: 'q', data_sources: 'auto', mode: 'deep' });
+  });
+
+  it('fetchDoc 平台文档：doc_id + source + keyword + public_image_url 同入 payload', async () => {
+    const { fake, calls } = makeFakeFetch(() => ({ status: 200, body: { success: true, content: '正文' } }));
+    const client = new BillionsClient({ fetch: fake });
+    await client.fetchDoc({ docId: '123', source: 'report', keyword: '毛利率', publicImageUrl: true });
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      doc_id: '123', source: 'report', keyword: '毛利率', public_image_url: true,
+    });
+  });
 });
 
 describe('BillionsClient 错误归一化（BillionsApiError）', () => {
@@ -129,6 +161,32 @@ describe('BillionsClient 错误归一化（BillionsApiError）', () => {
     const clientBad = new BillionsClient({ fetch: fakeBad });
     await expect(clientBad.finDb('q')).rejects.toMatchObject({ statusCode: 500, code: null });
     await expect(clientBad.finDb('q')).rejects.toThrow('亿信 API 错误：HTTP 500');
+  });
+
+  it('网关拒绝型 403（无 error/code，仅有 message）→ 文案带 message，code 仍为 null', async () => {
+    // 13-12 实测：report 全文取文返回 {message:'Fetch admission denied', http_status_code:403}
+    const { fake } = makeFakeFetch(() => ({ status: 403, body: { message: 'Fetch admission denied', http_status_code: 403 } }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.fetchDoc({ docId: 'd', source: 'report' })).rejects.toMatchObject({ statusCode: 403, code: null });
+    await expect(client.fetchDoc({ docId: 'd', source: 'report' }))
+      .rejects.toThrow('亿信 API 错误：HTTP 403（Fetch admission denied）');
+  });
+
+  it('error 与 message 共存时 → code 取 error，message 不冒充错误码', async () => {
+    const { fake } = makeFakeFetch(() => ({ status: 403, body: { error: 'SOURCE_NOT_LICENSED', message: '不在订阅范围内' } }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.search('q')).rejects.toMatchObject({ code: 'SOURCE_NOT_LICENSED' });
+    await expect(client.search('q')).rejects.toThrow('亿信 API 错误：HTTP 403（SOURCE_NOT_LICENSED）');
+  });
+
+  it('200 + success:false 且只有 desc/failure_code（fin_db 形态）→ code 取 failure_code，文案取 desc', async () => {
+    const { fake } = makeFakeFetch(() => ({
+      status: 200,
+      body: { success: false, result: [], desc: 'fast 模式未匹配到支持模板快速执行的数据库，可改用 deep 模式', result_state: 'failed', failure_code: 'not_matched', retryable: false },
+    }));
+    const client = new BillionsClient({ fetch: fake });
+    await expect(client.finDb('q')).rejects.toMatchObject({ statusCode: 200, code: 'not_matched' });
+    await expect(client.finDb('q')).rejects.toThrow('亿信 API 业务失败：not_matched');
   });
 
   it('200 + success:false → 业务失败归一化（code=body.error）', async () => {

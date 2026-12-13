@@ -27,14 +27,19 @@ const QUERY_TEMPLATES: Record<string, string> = {
   announcement: '{} 公告',
   report: '{} 券商研报',
   web: '{} 最新新闻',
+  rumour: '{} 传闻',
   twitter: '{} 最新市场讨论',
 };
 
-/** 确定性预抓的 search 源（顺序即报告分节顺序）。 */
-const SEARCH_SOURCES = ['announcement', 'report', 'web'];
+/** 确定性预抓的 search 源（顺序即报告分节顺序）。
+ *  12-13：补 rumour（传闻）—— 亿信新增源中与信息面分析师判读最直接相关的一个，
+ *  代价是每轮多 1 次 search 计费调用（旧版 3 源 + twitter = 4 次，现 5 次）。
+ *  其余新源（社交平台 9 个）不进预抓：固定次数预抓不能因平台多寡膨胀，
+ *  需要时由交易员经 billions_search 工具按需拓。 */
+const SEARCH_SOURCES = ['announcement', 'report', 'web', 'rumour'];
 
 /** 源中文标签（分节头）。 */
-const SOURCE_LABELS: Record<string, string> = { announcement: '公告', report: '研报', web: '新闻' };
+const SOURCE_LABELS: Record<string, string> = { announcement: '公告', report: '研报', web: '新闻', rumour: '传闻' };
 
 /** 异常 → 人类可读文本（对齐 Python str(exc)）。 */
 function excMsg(exc: unknown): string {

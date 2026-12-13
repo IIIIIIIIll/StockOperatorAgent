@@ -15,7 +15,8 @@ import { warn } from '../../src/log.ts';
 import { capabilities } from './capabilities.ts';
 import { getMarketIntel, makeProxyMcpFetch } from '../../src/mcp.ts';
 import { fetchGoogleNews, makeProxyNewsFetch, newsIntelText, newsQueryFor } from '../../src/news/googleNews.ts';
-import { BillionsClient, makeProxyBillionsFetch } from '../../src/billionsClient.ts';
+import { BillionsApiError, BillionsClient, makeProxyBillionsFetch } from '../../src/billionsClient.ts';
+import { envValue } from '../../src/env.ts';
 import { billionsEnabled } from '../../src/switches.ts';
 import { makeBillionsTools } from '../../src/billionsTools.ts';
 import { DEMO_F10_KEY, demoDataKey, f10Key } from '../../src/metaKeys.ts';
@@ -203,6 +204,24 @@ export function buildLlm(cfg: LlmConfig | null, proxyBase?: string): unknown {
  *  （src/switches.ts —— 开关名称与语义的单源）。若把它们并成一个开关，
  *  关掉金融问答就会连带关掉信息面素材检索，反之亦然。
  */
+/** fin_db 取数：fast 档未匹配到模板库（上游 failure_code=not_matched，13-12 实测）
+ *  时补一次 deep —— 那是上游明确给出的改档提示，不是网络抖动。其余错误一律
+ *  不重试（对齐 client 不重试纪律，改档决策只在这一层）。extra 计费：仅补试那次。 */
+async function finDbQuery(
+  client: BillionsClient,
+  query: string,
+  forcedMode: 'deep' | undefined,
+): Promise<Record<string, unknown>> {
+  try {
+    return await client.finDb(query, undefined, forcedMode);
+  } catch (err) {
+    if (forcedMode !== 'deep' && err instanceof BillionsApiError && err.code === 'not_matched') {
+      return client.finDb(query, undefined, 'deep');
+    }
+    throw err;
+  }
+}
+
 export async function makeBillionsIntel(
   ticker: string,
   apiKey: string | null,
@@ -215,9 +234,15 @@ export async function makeBillionsIntel(
   // 亿信 CORS:web 端实际 POST 响应无 ACAO 头 → 同源 /billions-proxy 代理;
   // Node/RN 直连零变化(webBillionsFetch 单点判定,见下)。
   const client = new BillionsClient({ apiKey, fetch: webBillionsFetch() ?? undefined });
+  // FINDB 深度模式：env BILLIONS_FINDB_MODE=deep 强制。此前 client.finDb 的
+  // mode 参数没有调用方传值（死参数，12-13 补）。仅认字面 'deep'，其余值
+  // （拼错/空串/大小写）一律当作未指定。
+  // 注意：本开关只影响这一条图前金融问数，与 SEARCH/TWITTER 检索无关。
+  const forcedMode = envValue('BILLIONS_FINDB_MODE') === 'deep' ? 'deep' : undefined;
+  const query = `查询${ticker}的最新财务数据和近期行情表现，包括营收、净利润、市盈率等关键指标。`;
   let text: string;
   try {
-    const data = await client.finDb(`查询${ticker}的最新财务数据和近期行情表现，包括营收、净利润、市盈率等关键指标。`);
+    const data = await finDbQuery(client, query, forcedMode);
     // 等回来时已经取消 → 丢弃结果，不把陈旧情报注进已作废的那一轮上下文。
     if (signal?.aborted) return undefined;
     const results = (data?.result ?? []) as Array<{ content?: unknown }>;

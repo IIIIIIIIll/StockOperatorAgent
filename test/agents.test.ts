@@ -160,23 +160,26 @@ describe('BillionsInformationAnalyst 亿信预抓（R1/R2,离线注入 fake clie
       { BILLIONS_DISABLED: undefined, WEB_SEARCH_DISABLED: '1' },
       client,
     );
-    // 固定查询词 + 顺序（三源 → twitter）
+    // 固定查询词 + 顺序（四源 → twitter）
     expect(clientCalls.map((c) => [c.method, c.query])).toEqual([
       ['search', '600036 公告'],
       ['search', '600036 券商研报'],
       ['search', '600036 最新新闻'],
+      ['search', '600036 传闻'],
       ['twitterSearch', '600036 最新市场讨论'],
     ]);
     // 搜索参数：逐源 source + fast + count 10 + time_range；twitter 无 time_range
     expect(clientCalls[0].opts).toMatchObject({ source: 'announcement', searchMode: 'fast', count: 10, timeRange: 'past 3 months' });
     expect(clientCalls[2].opts).toMatchObject({ source: 'web' });
-    expect(clientCalls[3].opts).toEqual({ searchMode: 'fast', count: 10 });
+    expect(clientCalls[3].opts).toMatchObject({ source: 'rumour', searchMode: 'fast', count: 10, timeRange: 'past 3 months' });
+    expect(clientCalls[4].opts).toEqual({ searchMode: 'fast', count: 10 });
     // 亿信有真实素材 → 不触发 web 回退
     expect(webCalls).toEqual([]);
     // 分节标记 + 条目 Markdown 进 context
     expect(query).toContain('【公告检索结果】');
     expect(query).toContain('【研报检索结果】');
     expect(query).toContain('【新闻检索结果】');
+    expect(query).toContain('【传闻检索结果】');
     expect(query).toContain('【推特检索结果】');
     expect(query).toContain('[结果-announcement](https://e.example/announcement)');
     expect(query).toContain('@trader — 128 次浏览 — 2026-08-02 — 市场情绪转暖 [https://x.com/trader/1]');
@@ -208,9 +211,11 @@ describe('BillionsInformationAnalyst 亿信预抓（R1/R2,离线注入 fake clie
       { BILLIONS_DISABLED: undefined, WEB_SEARCH_DISABLED: '1' },
       client,
     );
-    expect(clientCalls).toHaveLength(4);
+    // 5 = 预抓 4 源（公告/研报/新闻/传闻）+ twitter；12-13 新增 rumour 那一次
+    expect(clientCalls).toHaveLength(5);
     expect(webCalls).toEqual([]);
     expect(query).toContain('【公告检索失败】亿信 API 错误：HTTP 500（SERVER_ERROR）');
+    expect(query).toContain('【传闻检索失败】');
     expect(query).toContain('【推特检索失败】亿信 API 业务失败：success=false');
     expect(query).toContain('检索到的信息面素材');
   });

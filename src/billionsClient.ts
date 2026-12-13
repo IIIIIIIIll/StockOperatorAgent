@@ -44,7 +44,8 @@ export interface BillionsClientOptions {
 }
 
 export interface SearchOptions {
-  /** source 枚举 web/academic/image/video/announcement/report/expert；缺省 'web'。 */
+  /** source 枚举 18 值（12-13 扩：rumour + 9 社交平台，见
+   *  src/billionsTools.ts SEARCH_SOURCES）；缺省 'web'。 */
   source?: string;
   /** fast / advanced / expert（更慢档位后端等待更长）；缺省 'fast'。 */
   searchMode?: string;
@@ -52,6 +53,18 @@ export interface SearchOptions {
   count?: number;
   /** 如 "past 3 months"（缺省不传，结果量优先受 time_range 控制）。 */
   timeRange?: string | null;
+  /** 服务端检索最长等待秒数（1-120，缺省 15）；慢来源/慢档位建议 60-110，
+   *  此时客户端超时须同步放大（_MODE_TIMEOUTS）。缺省不传，走服务端默认。 */
+  timeoutSeconds?: number | null;
+  /** 仅知乎：article / answer（缺省 article）。 */
+  contentType?: string | null;
+  /** Telegram 必填：公开频道用户名，可带 @。 */
+  channel?: string | null;
+  /** 发布时间下界（含），ISO 8601；只写日期取北京时间当天 00:00:00。
+   *  微博（weibo）与 image 源不支持时间筛选，勿传。 */
+  publishedAfter?: string | null;
+  /** 发布时间上界（含），ISO 8601；只写日期取北京时间当天 23:59:59。 */
+  publishedBefore?: string | null;
 }
 
 export interface TwitterSearchOptions {
@@ -64,8 +77,24 @@ export interface TwitterSearchOptions {
 export interface FetchDocOptions {
   /** 网页全文；与 docId 互斥，二选一（都传/都不传 → 上游 422，client 不本地校验）。 */
   url?: string | null;
-  /** search 结果 extra.doc_id，原样传入（公告全文精读入口）。 */
+  /** search 结果 extra.doc_id，原样传入（公告/研报/纪要全文精读入口）。
+   *  **传 docId 必须同时传 source**（上游强制）。 */
   docId?: string | null;
+  /** docId 请求必填的声明来源，须与 doc 真实来源一致。枚举
+   *  announcement/report/meeting(+兼容别名 expert)/twitter/weibo/zhihu/
+   *  wechat_mp/reddit/threads/telegram/instagram/pipixia/lemon8。
+   *  非空 → 原样进 payload；缺省不传（仅 url 抓取安全）。 */
+  source?: string | null;
+  /** 公告/研报/纪要（doc_id）专用：校验全文是否含关键词，未命中 → 上游
+   *  HTTP 200 + success:false + DOCUMENT_NOT_FOUND（归一化为 BillionsApiError）。
+   *  不可与 url 或社交平台 source 同传。 */
+  keyword?: string | null;
+  /** 是否附带可下载图像 URL（缺省 false）；仅公告/研报/纪要生效。 */
+  publicImageUrl?: boolean | null;
+  /** 仅知乎 doc_id 详情必填：article / answer（须与 extra.content_type 一致）。 */
+  contentType?: string | null;
+  /** Telegram doc_id 详情必填；url 可省略，显式值与链接一致。 */
+  channel?: string | null;
   /** ≥1，分页模式；超范围返回最后一页。 */
   page?: number | null;
   /** 500-12000，默认 6000；显式传值进入分页模式。 */
@@ -102,6 +131,20 @@ export function makeProxyBillionsFetch(base: string): typeof fetch {
     if (soaToken) headers['x-soa-token'] = soaToken;
     return fetch(`${base}/billions-proxy${url.pathname}${url.search}`, { ...init, headers });
   };
+}
+
+/** 上游错误体 →（错误码, 错误文案）。形态并不统一：既有 `{error}` / `{code}`，
+ *  也有网关拒绝的 `{message, http_status_code}`（13-12 实测 report 全文 403）、
+ *  fin_db 业务失败的 `{desc, failure_code, retryable}`（13-12 实测 fast 未匹配模板库）。
+ *  code 取错误码（含 failure_code，供调用方分支；不让文案冒充错误码），
+ *  message 取人类可读原因。 */
+function parseErrorBody(data: Record<string, unknown> | null): { code: string | null; message: string | null } {
+  if (data === null) return { code: null, message: null };
+  const rawCode = data['error'] || data['code'] || data['failure_code'];
+  const code = rawCode !== undefined && rawCode !== null && rawCode !== '' ? String(rawCode) : null;
+  const rawMsg = data['message'] || data['desc'];
+  const message = typeof rawMsg === 'string' && rawMsg.trim() !== '' ? rawMsg.trim() : null;
+  return { code, message };
 }
 
 const _FIN_DB_PATH = '/v1/fin_db';
@@ -175,23 +218,25 @@ export class BillionsClient {
         ? (data as Record<string, unknown>)
         : null;
     if (resp.status < 200 || resp.status >= 300) {
-      let code: string | null = null;
-      if (dataObj !== null) {
-        const raw = dataObj['error'] || dataObj['code'];
-        if (raw !== undefined && raw !== null && raw !== '') code = String(raw);
-      }
+      // 错误体形态不统一（见 parseErrorBody）：旧实现只读 error/code，网关
+      // 拒绝型 403 于是降级成 “HTTP 403” 一句空话，丢掉唯一有用的原因。
+      const { code, message } = parseErrorBody(dataObj);
+      const detail = code ?? message;
       throw new BillionsApiError(
-        `亿信 API 错误：HTTP ${resp.status}${code ? `（${code}）` : ''}`,
+        `亿信 API 错误：HTTP ${resp.status}${detail ? `（${detail}）` : ''}`,
         code,
         resp.status,
       );
     }
     if (dataObj === null || dataObj['success'] === false) {
       // HTTP 2xx 仅表示已处理；业务成败看 success（twitter 上游超时即
-      // HTTP 200 + success:false，research 语义）
-      const error = dataObj?.['error'];
-      const errStr = error !== undefined && error !== null && error !== '' ? String(error) : null;
-      throw new BillionsApiError(`亿信 API 业务失败：${errStr ?? 'success=false'}`, errStr, resp.status);
+      // HTTP 200 + success:false，research 语义）。
+      const { code, message } = parseErrorBody(dataObj);
+      throw new BillionsApiError(
+        `亿信 API 业务失败：${code ?? message ?? 'success=false'}`,
+        code,
+        resp.status,
+      );
     }
     return dataObj;
   }
@@ -200,11 +245,18 @@ export class BillionsClient {
    *
    * @param query 自然语言问题（1-2000 字符）
    * @param dataSources 默认 "auto"；枚举 `A股财务行情数据库` / `海外财务行情数据库` / `宏观行业数据库`
+   * @param mode fast / deep（缺省不传 → 服务端默认 fast）；deep 更深推理，耗时更长
    * @return 响应 JSON dict（``result[].content`` 为 Markdown 表格）
    * @throws BillionsApiError 失败归一化（调用方降级）
    */
-  async finDb(query: string, dataSources?: string | string[] | null): Promise<Record<string, unknown>> {
-    return this._post(_FIN_DB_PATH, { query, data_sources: dataSources ?? 'auto' }, FIN_DB_TIMEOUT);
+  async finDb(
+    query: string,
+    dataSources?: string | string[] | null,
+    mode?: 'fast' | 'deep' | null,
+  ): Promise<Record<string, unknown>> {
+    const payload: Record<string, unknown> = { query, data_sources: dataSources ?? 'auto' };
+    if (mode) payload['mode'] = mode;
+    return this._post(_FIN_DB_PATH, payload, FIN_DB_TIMEOUT);
   }
 
   /** search 检索（v2；source 枚举 web/academic/image/video/announcement/
@@ -223,6 +275,14 @@ export class BillionsClient {
       count: opts.count ?? 10,
     };
     if (opts.timeRange) payload['time_range'] = opts.timeRange;
+    // 12-13 新增可选面（全部缺省不传 → payload 形状与旧版逐字一致）
+    if (opts.timeoutSeconds !== undefined && opts.timeoutSeconds !== null) {
+      payload['timeout'] = opts.timeoutSeconds;
+    }
+    if (opts.contentType) payload['content_type'] = opts.contentType;
+    if (opts.channel) payload['channel'] = opts.channel;
+    if (opts.publishedAfter) payload['published_after'] = opts.publishedAfter;
+    if (opts.publishedBefore) payload['published_before'] = opts.publishedBefore;
     const mode = opts.searchMode ?? 'fast';
     const timeoutMs = _MODE_TIMEOUTS[mode] ?? _MODE_TIMEOUTS['fast'];
     return this._post(_SEARCH_PATH, payload, timeoutMs);
@@ -245,11 +305,14 @@ export class BillionsClient {
     return this._post(_TWITTER_PATH, payload, timeoutMs);
   }
 
-  /** fetch 网页全文 / 公告全文（v2；url 与 docId 互斥，二选一；只传非空字段）。
+  /** fetch 网页全文 / 平台文档全文（v2；url 与 docId 互斥，二选一；只传非空字段）。
    *
-   * 已知限制：report/expert 的 doc_id 全文未开放（403 SOURCE_NOT_LICENSED）；
-   * announcement 的 doc_id 全套餐可用。url 与 docId 都传/都不传 → 上游 422
-   * （INVALID_ARGUMENT），client 不做本地校验（薄包装，归一化为 BillionsApiError）。
+   * 12-13 开放范围变化：平台文档 doc_id 现覆盖 announcement（公告）、
+   * report（研报）、meeting（会议纪要，兼容别名 expert 按 meeting 校验/返回）；
+   * 社交平台 doc_id（twitter/weibo/zhihu/wechat_mp/... 见 FetchDocOptions.source）
+   * 同样可用。**docId 请求必须同时传 source**（上游强制，缺 → 422）。
+   * url 与 docId 都传/都不传 → 上游 422（INVALID_ARGUMENT），client 不做本地校验
+   * （薄包装，归一化为 BillionsApiError）。
    *
    * @return 响应 JSON dict（content 为 Markdown，分页前缀 [Page N/M]；
    *   pages/total_pages/total_chars/truncated）
@@ -259,6 +322,13 @@ export class BillionsClient {
     const payload: Record<string, unknown> = {};
     if (opts.url) payload['url'] = opts.url;
     if (opts.docId) payload['doc_id'] = opts.docId;
+    if (opts.source) payload['source'] = opts.source;
+    if (opts.keyword) payload['keyword'] = opts.keyword;
+    if (opts.publicImageUrl !== undefined && opts.publicImageUrl !== null) {
+      payload['public_image_url'] = opts.publicImageUrl;
+    }
+    if (opts.contentType) payload['content_type'] = opts.contentType;
+    if (opts.channel) payload['channel'] = opts.channel;
     if (opts.page !== undefined && opts.page !== null) payload['page'] = opts.page;
     if (opts.maxChars !== undefined && opts.maxChars !== null) payload['max_chars'] = opts.maxChars;
     return this._post(_FETCH_PATH, payload, FETCH_TIMEOUT);

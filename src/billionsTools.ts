@@ -59,7 +59,8 @@ export function formatFetch(data: Record<string, unknown>): string {
   let content = String(data.content ?? '');
   if (!content) return '（亿信全文抓取失败：无返回内容）';
   if (content.length > FETCH_MAX_CONTENT_CHARS) {
-    content = content.slice(0, FETCH_MAX_CONTENT_CHARS) + `\n（内容过长，已截断至前 ${FETCH_MAX_CONTENT_CHARS} 字符）`;
+    content = content.slice(0, FETCH_MAX_CONTENT_CHARS)
+      + `\n（内容过长，已截断至前 ${FETCH_MAX_CONTENT_CHARS} 字符；如需后续内容，再调一次并传 page=<下一页>）`;
   }
   const header = title ? `【亿信网页全文】${title}` : '【亿信网页全文】';
   return `${header}\n${content}`;
@@ -126,7 +127,38 @@ function makeClient(opts: BillionsToolOpts): BillionsClient {
   return opts.client ?? new BillionsClient({ apiKey: opts.apiKey, fetch: opts.fetch });
 }
 
-const SEARCH_SOURCES = ['web', 'academic', 'image', 'video', 'announcement', 'report', 'expert'] as const;
+/** search 源枚举（12-13 对齐上游 18 值：新增 rumour 传闻 + 9 个社交平台；
+ *  社交平台共用 twitter.requests 计费额度）。 */
+const SEARCH_SOURCES = [
+  'web', 'rumour', 'academic', 'image', 'video', 'announcement', 'report', 'expert',
+  'twitter', 'weibo', 'zhihu', 'wechat_mp', 'reddit', 'threads', 'telegram', 'instagram', 'pipixia', 'lemon8',
+] as const;
+
+/** fetch 的 doc_id source 枚举（含 meeting 兼容别名 expert）。 */
+const FETCH_SOURCES = [
+  'announcement', 'report', 'meeting', 'expert',
+  'twitter', 'weibo', 'zhihu', 'wechat_mp', 'reddit', 'threads', 'telegram', 'instagram', 'pipixia', 'lemon8',
+] as const;
+
+/** 工具参数读取：模型可能按 schema 传 snake_case，也可能传 camelCase；空串视同缺省。 */
+function argStr(args: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const v = args[key];
+    if (v !== undefined && v !== null && v !== '') return String(v);
+  }
+  return undefined;
+}
+
+/** 数值参数读取（NaN/非数字视同缺省，避免 Number('') → 0 这类伪值）。 */
+function argNum(args: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const v = args[key];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return undefined;
+}
 
 const SEARCH_SCHEMA = {
   type: 'object',
@@ -135,11 +167,16 @@ const SEARCH_SCHEMA = {
     source: {
       type: 'string',
       enum: [...SEARCH_SOURCES],
-      description: 'web 新闻网页(默认)、announcement 公告(带 doc_id)、report 研报(带机构名)、expert 专家观点、academic 学术、image/video 图片视频',
+      description: 'web 新闻网页(默认)、rumour 市场传闻、announcement 公告(带 doc_id)、report 研报(带机构名)、expert 专家观点、academic 学术、image/video 图片视频；社交平台：twitter(X)、weibo 微博、zhihu 知乎、wechat_mp 微信公众号、reddit、threads、telegram、instagram、pipixia、lemon8',
     },
     count: { type: 'number', description: '返回条数(默认 5)' },
     time_range: { type: 'string', description: '限定时间范围，如 "past 3 months"' },
     search_mode: { type: 'string', enum: ['fast', 'advanced', 'expert'], description: 'fast 快(默认) / advanced / expert 更慢更全' },
+    timeout: { type: 'number', description: '服务端最长等待秒数(1-120，默认 15)。慢来源/慢档位可设 60-110' },
+    published_after: { type: 'string', description: '发布时间下界(含)，ISO 8601 如 "2026-11-01"。微博(weibo)与 image 源不支持时间筛选，勿传' },
+    published_before: { type: 'string', description: '发布时间上界(含)，ISO 8601。同样不适用于 weibo/image' },
+    content_type: { type: 'string', enum: ['article', 'answer'], description: '仅知乎：article(默认) / answer' },
+    channel: { type: 'string', description: 'Telegram 必填：公开频道用户名，可带 @' },
   },
   required: ['query'],
 };
@@ -151,7 +188,7 @@ export function makeBillionsSearchTool(opts: BillionsToolOpts = {}): ToolLike | 
   const calls = [0];
   return {
     name: 'billions_search',
-    description: '亿信检索（公告/研报/新闻/专家观点等），可验证行业与市场的最新论据。source 语义：web 新闻网页（默认）、announcement 上市公司公告（结果带 doc_id，可配合 billions_fetch 精读全文）、report 券商研报（结果带机构名）、expert 专家观点、academic 学术、image/video 图片视频。time_range 限定时间范围（如 "past 3 months"、"past 2 weeks"）。search_mode 深度：fast 快（默认）、advanced / expert 更慢但结果更全。单次 run 内调用有次数上限，超限返回占位提示。查询失败时返回占位文本。',
+    description: '亿信检索（公告/研报/新闻/传闻/专家观点/社交平台等），可验证行业与市场的最新论据。source：web 新闻网页（默认）、rumour 市场传闻、announcement 上市公司公告（结果带 doc_id，可配合 billions_fetch 精读全文）、report 券商研报（结果带机构名，同样可精读）、expert 专家观点、academic 学术、image/video 图片视频；社交平台 twitter(X)/weibo/zhihu/wechat_mp/reddit/threads/telegram/instagram/pipixia/lemon8。time_range 限定时间范围（如 "past 3 months"）；published_after/published_before 给精确日期区间（weibo 与 image 不支持）。channel 为 Telegram 必填，content_type 仅知乎。search_mode 深度：fast 快（默认）、advanced / expert 更慢但结果更全。单次 run 内调用有次数上限，超限返回占位提示。查询失败时返回占位文本。',
     schema: SEARCH_SCHEMA,
     invoke: async (args: Record<string, unknown>) => {
       const client = makeClient(opts);
@@ -161,13 +198,16 @@ export function makeBillionsSearchTool(opts: BillionsToolOpts = {}): ToolLike | 
         '（亿信检索失败：{exc}）',
         '亿信 search 检索失败:',
         async () => {
-          const source = String(args.source ?? 'web');
-          const mode = String(args.searchMode ?? args.search_mode ?? 'fast');
           const data = await client.search(String(args.query ?? ''), {
-            source,
-            searchMode: mode,
-            count: Number(args.count ?? 5),
-            timeRange: args.timeRange !== undefined && args.timeRange !== null ? String(args.timeRange) : undefined,
+            source: argStr(args, 'source') ?? 'web',
+            searchMode: argStr(args, 'searchMode', 'search_mode') ?? 'fast',
+            count: argNum(args, 'count') ?? 5,
+            timeRange: argStr(args, 'timeRange', 'time_range'),
+            timeoutSeconds: argNum(args, 'timeout'),
+            contentType: argStr(args, 'contentType', 'content_type'),
+            channel: argStr(args, 'channel'),
+            publishedAfter: argStr(args, 'publishedAfter', 'published_after'),
+            publishedBefore: argStr(args, 'publishedBefore', 'published_before'),
           });
           return summarizeSearchResults(data);
         },
@@ -219,7 +259,18 @@ const FETCH_SCHEMA = {
   type: 'object',
   properties: {
     url: { type: 'string', description: '网页地址（与 doc_id 二选一）' },
-    doc_id: { type: 'string', description: '来自 billions_search 结果附带的 doc_id（仅公告全文开放）' },
+    doc_id: { type: 'string', description: '来自 billions_search / billions_twitter 结果附带的 doc_id。传 doc_id 时必须同时传 source' },
+    source: {
+      type: 'string',
+      enum: [...FETCH_SOURCES],
+      description: 'doc_id 必填的声明来源，须与文档真实来源一致：announcement 公告 / report 研报 / meeting 会议纪要(expert 为兼容别名) / twitter / weibo / zhihu / wechat_mp / reddit / threads / telegram / instagram / pipixia / lemon8',
+    },
+    keyword: { type: 'string', description: '仅公告/研报/纪要：校验全文是否含关键词，未命中则视为未找到' },
+    public_image_url: { type: 'boolean', description: '仅公告/研报/纪要：是否附带可下载的临时签名图像 URL(默认 false)' },
+    content_type: { type: 'string', enum: ['article', 'answer'], description: '仅知乎 doc_id 详情必填，须与检索结果的 extra.content_type 一致' },
+    channel: { type: 'string', description: 'Telegram doc_id 详情必填' },
+    page: { type: 'number', description: '页码（从 1 开始）；显式传入即进入分页模式，超过总页数返回最后一页' },
+    max_chars: { type: 'number', description: '分页页宽（500-12000）；显式传入即进入分页模式。仅传 page 时 doc_id 默认 3000、url 默认 6000' },
   },
 };
 
@@ -230,7 +281,7 @@ export function makeBillionsFetchTool(opts: BillionsToolOpts = {}): ToolLike | u
   const calls = [0];
   return {
     name: 'billions_fetch',
-    description: '亿信网页/公告全文抓取，可精读公告、研报或新闻全文内容。url（网页地址）与 doc_id（来自 billions_search 检索结果附带的 doc_id，仅公告全文开放）二选一——两者都传或都不传会失败。单次 run 内调用有次数上限，超限返回占位提示。抓取失败时返回占位文本。',
+    description: '亿信全文获取：可精读公告、研报、会议纪要、社交平台帖文或新闻全文。url（网页地址）与 doc_id（来自 billions_search/billions_twitter 结果附带的 doc_id）二选一——两者都传或都不传会失败；**传 doc_id 时必须同时传 source**，且须与文档真实来源一致（announcement 公告 / report 研报 / meeting 会议纪要（expert 为兼容别名）/ twitter / weibo / zhihu / wechat_mp 等）。keyword 可校验全文是否含关键词；public_image_url 返回图像临时签名链接。单次 run 内调用有次数上限，超限返回占位提示。抓取失败时返回占位文本。',
     schema: FETCH_SCHEMA,
     invoke: async (args: Record<string, unknown>) => {
       const client = makeClient(opts);
@@ -240,13 +291,24 @@ export function makeBillionsFetchTool(opts: BillionsToolOpts = {}): ToolLike | u
         '（亿信全文抓取失败：{exc}）',
         '亿信 fetch 全文抓取失败:',
         async () => {
-          const url = args.url !== undefined && args.url !== null ? String(args.url) : undefined;
-          const docId = args.doc_id !== undefined && args.doc_id !== null ? String(args.doc_id) : undefined;
+          const url = argStr(args, 'url');
+          const docId = argStr(args, 'doc_id', 'docId');
           if (url !== undefined && !/^https?:\/\//.test(url)) {
             // 工具 schema 注明仅接受 http(s)；本地校验防任意协议（对齐 security F10）
             return '（亿信全文抓取失败：url 仅支持 http(s) 协议）';
           }
-          const data = await client.fetchDoc({ url, docId });
+          const publicImage = args.public_image_url ?? args.publicImageUrl;
+          const data = await client.fetchDoc({
+            url,
+            docId,
+            source: argStr(args, 'source'),
+            keyword: argStr(args, 'keyword'),
+            publicImageUrl: typeof publicImage === 'boolean' ? publicImage : undefined,
+            contentType: argStr(args, 'contentType', 'content_type'),
+            channel: argStr(args, 'channel'),
+            page: argNum(args, 'page'),
+            maxChars: argNum(args, 'maxChars', 'max_chars'),
+          });
           return formatFetch(data);
         },
       );
