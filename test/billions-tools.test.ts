@@ -14,7 +14,6 @@ import {
   makeBillionsIndustryGraphTool,
   makeBillionsSearchTool,
   makeBillionsTools,
-  makeBillionsTwitterTool,
   summarizeSearchResults,
   summarizeTweets,
 } from '../src/billionsTools.ts';
@@ -224,18 +223,6 @@ describe('makeBillionsSearchTool', () => {
     for (const v of ['rumour', 'twitter', 'weibo', 'zhihu', 'wechat_mp', 'reddit', 'lemon8']) {
       expect(enumVals).toContain(v);
     }
-  });
-});
-
-describe('makeBillionsTwitterTool', () => {
-  it('成功 → 【亿信推特结果】；无正文条目跳过', async () => {
-    const tool = makeBillionsTwitterTool({ apiKey: KEY, client: fakeClient() })!;
-    expect(tool.name).toBe('billions_twitter');
-    const out = await tool.invoke({ query: '紫金矿业' }) as string;
-    expect(out.startsWith('【亿信推特结果】')).toBe(true);
-    expect(out).toContain('@trader1');
-    expect(out).toContain('1234 次浏览');
-    expect(out).not.toContain('无正文');
   });
 });
 
@@ -479,12 +466,12 @@ describe('makeBillionsEntityTool', () => {
 });
 
 describe('assembleTools 亿信工具接线（trader 绑定面）', () => {
-  it('有 key + 开关全开 → 五件套全部进工具列表', () => {
+  it('有 key + 开关全开 → 四件套全部进工具列表', () => {
     const names = assembleTools({ billionsApiKey: 'k' })
       .map((t) => t.name)
       .filter((n) => n.startsWith('billions_'));
     expect(names).toEqual([
-      'billions_search', 'billions_twitter', 'billions_fetch',
+      'billions_search', 'billions_fetch',
       'billions_industry_graph', 'billions_entity',
     ]);
   });
@@ -522,10 +509,10 @@ describe('makeBillionsTools', () => {
     }
   });
 
-  it('有 key 且开关开 → 5 个工具', () => {
+  it('有 key 且开关开 → 4 个工具', () => {
     const tools = makeBillionsTools({ apiKey: KEY, client: fakeClient() });
     expect(tools.map((t) => t.name)).toEqual([
-      'billions_search', 'billions_twitter', 'billions_fetch',
+      'billions_search', 'billions_fetch',
       'billions_industry_graph', 'billions_entity',
     ]);
   });
@@ -536,8 +523,9 @@ describe('makeBillionsTools', () => {
 describe('调用上限注入（caps 接线）', () => {
   const ENV = {
     SEARCH: 'BILLIONS_SEARCH_MAX_CALLS',
-    TWITTER: 'BILLIONS_TWITTER_MAX_CALLS',
     FETCH: 'BILLIONS_FETCH_MAX_CALLS',
+    GRAPH: 'BILLIONS_GRAPH_MAX_CALLS',
+    ENTITY: 'BILLIONS_ENTITY_MAX_CALLS',
   };
 
   /** 临时覆盖 env（undefined = 删除），返回恢复函数。 */
@@ -616,21 +604,21 @@ describe('调用上限注入（caps 接线）', () => {
       restore1();
     }
 
-    // NaN 且有 env=4（默认 TWITTER=2，区分 env 与默认）→ 回退 env 4
-    const restore2 = withEnv({ [ENV.TWITTER]: '4' });
+    // NaN 且有 env=4（默认 GRAPH=2，区分 env 与默认）→ 回退 env 4
+    const restore2 = withEnv({ [ENV.GRAPH]: '4' });
     try {
       let calls = 0;
       const client = fakeClient({
-        twitterSearch: async () => {
+        ominigraphSearch: async () => {
           calls += 1;
-          return { result: [{ content: [{ snippet: 't' }] }] };
+          return { data: { status: 'ok', columns: ['a'], rows: [['x']] } };
         },
       });
-      const tool = makeBillionsTwitterTool({ apiKey: KEY, client, maxCallsByCap: { TWITTER: NaN } })!;
-      for (let i = 0; i < 4; i += 1) await tool.invoke({ query: `q${i}` });
-      const fifth = await tool.invoke({ query: 'q4' }) as string;
+      const tool = makeBillionsIndustryGraphTool({ apiKey: KEY, client, maxCallsByCap: { GRAPH: NaN } })!;
+      for (let i = 0; i < 4; i += 1) await tool.invoke({ question: `q${i}` });
+      const fifth = await tool.invoke({ question: 'q4' }) as string;
       expect(calls).toBe(4);
-      expect(fifth).toContain('已达本次运行推特检索上限（4 次）');
+      expect(fifth).toContain('已达本次运行产业图谱查询上限（4 次）');
     } finally {
       restore2();
     }
@@ -655,20 +643,20 @@ describe('调用上限注入（caps 接线）', () => {
     }
   });
 
-  it('三 cap 各自生效：makeBillionsTools 注入 1/2/3，独立计数互不干扰', async () => {
-    const restore = withEnv({ [ENV.SEARCH]: undefined, [ENV.TWITTER]: undefined, [ENV.FETCH]: undefined });
+  it('各 cap 独立生效：makeBillionsTools 注入 SEARCH 1 / GRAPH 2 / FETCH 3，互不干扰', async () => {
+    const restore = withEnv({ [ENV.SEARCH]: undefined, [ENV.FETCH]: undefined });
     try {
       let searchCalls = 0;
-      let twitterCalls = 0;
+      let graphCalls = 0;
       let fetchCalls = 0;
       const client = fakeClient({
         search: async () => {
           searchCalls += 1;
           return { result: [{ content: [{ title: 't', link: 'https://x' }] }] };
         },
-        twitterSearch: async () => {
-          twitterCalls += 1;
-          return { result: [{ content: [{ snippet: 't' }] }] };
+        ominigraphSearch: async () => {
+          graphCalls += 1;
+          return { data: { status: 'ok', columns: ['a'], rows: [['x']] } };
         },
         fetchDoc: async () => {
           fetchCalls += 1;
@@ -678,7 +666,7 @@ describe('调用上限注入（caps 接线）', () => {
       const tools = makeBillionsTools({
         apiKey: KEY,
         client,
-        maxCallsByCap: { SEARCH: 1, TWITTER: 2, FETCH: 3 },
+        maxCallsByCap: { SEARCH: 1, GRAPH: 2, FETCH: 3 },
       });
       const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
       // search：第 2 次即封顶（上限 1）
@@ -686,12 +674,12 @@ describe('调用上限注入（caps 接线）', () => {
       const search2 = await byName.billions_search.invoke({ query: 'q' }) as string;
       expect(searchCalls).toBe(1);
       expect(search2).toContain('已达本次运行检索上限（1 次）');
-      // twitter：search 封顶后仍独立计数，第 3 次封顶（上限 2）
-      await byName.billions_twitter.invoke({ query: 'q' });
-      await byName.billions_twitter.invoke({ query: 'q' });
-      const twitter3 = await byName.billions_twitter.invoke({ query: 'q' }) as string;
-      expect(twitterCalls).toBe(2);
-      expect(twitter3).toContain('已达本次运行推特检索上限（2 次）');
+      // graph：search 封顶后仍独立计数，第 3 次封顶（上限 2）
+      await byName.billions_industry_graph.invoke({ question: 'q' });
+      await byName.billions_industry_graph.invoke({ question: 'q' });
+      const graph3 = await byName.billions_industry_graph.invoke({ question: 'q' }) as string;
+      expect(graphCalls).toBe(2);
+      expect(graph3).toContain('已达本次运行产业图谱查询上限（2 次）');
       // fetch：3 次内正常，第 4 次封顶（上限 3）
       for (let i = 0; i < 3; i += 1) await byName.billions_fetch.invoke({ doc_id: `d${i}` });
       const fetch4 = await byName.billions_fetch.invoke({ doc_id: 'd3' }) as string;

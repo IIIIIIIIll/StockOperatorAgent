@@ -188,11 +188,13 @@ describe('informationAnalystEnabled 谓词（契约公式:ANALYST 且(SEARCH|TWI
     expect(informationAnalystEnabled()).toBe(true);
   });
 
-  it('ANALYST 开 + TWITTER 开 + SEARCH 关 + web 关 → True(TWITTER 路径)', () => {
+  it('ANALYST 开 + SEARCH 关 + web 关 → False（TWITTER 路径已随工具去重取消）', () => {
+    // 13-12：informationAnalystEnabled 不再看 TWITTER —— 该能力闸已删，
+    // twitter 预抓跟随 SEARCH。两路都关时分析师无可拓来源，应关。
     process.env.BILLIONS_SEARCH_DISABLED = '1';
     process.env.WEB_SEARCH_DISABLED = '1';
     syncSwitches();
-    expect(informationAnalystEnabled()).toBe(true);
+    expect(informationAnalystEnabled()).toBe(false);
   });
 });
 

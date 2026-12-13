@@ -193,7 +193,7 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
     expect(s.switches.webSearch).toBe(false);
     expect(s.switches.tdxMcp).toBe(true); // 未存开关保持默认
     expect(s.caps.searchMax).toBe(5);
-    expect(s.caps.twitterMax).toBe(2); // 未存上限保持默认
+    expect(s.caps.graphMax).toBe(2); // 未存上限保持默认（twitterMax 已随工具去重删除）
     expect(s.keys.tdxApiKey).toBe(''); // 未存键保持默认
   });
 
@@ -229,13 +229,13 @@ describe('settings.ts 经 settingsStore 路由(web 分支)', () => {
   it('caps 越界/非整数 → 对应默认值(显示值与运行时生效值一致)', async () => {
     mem.set(
       'soa:settings',
-      JSON.stringify({ caps: { webSearchMax: 54, searchMax: 0, twitterMax: 21, fetchMax: 7 } }),
+      JSON.stringify({ caps: { webSearchMax: 54, searchMax: 0, graphMax: 21, fetchMax: 7 } }),
     );
     const { loadSettings, saveSettings } = await import('../app/lib/settings.ts');
     const s = loadSettings();
     expect(s.caps.webSearchMax).toBe(5); // 54 → 默认(此前面板显示 54、实际按 5 执行)
     expect(s.caps.searchMax).toBe(3); // 0 → 默认
-    expect(s.caps.twitterMax).toBe(2); // 21 → 默认
+    expect(s.caps.graphMax).toBe(2); // 21 → 默认
     expect(s.caps.fetchMax).toBe(7); // 合法值保留
     // 保存同样净化:越界值不再原样落盘
     saveSettings({ ...s, caps: { ...s.caps, webSearchMax: 99 } });

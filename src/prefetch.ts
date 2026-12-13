@@ -140,12 +140,14 @@ export async function prefetchMaterials(ticker: string, deps: PrefetchDeps = {})
   // 主闸与 BILLIONS_CAP_FIELD 映射（src/switches.ts 单源）。合并开关会让
   // 「关掉金融问数」连带关掉信息面素材检索 —— 别为了整齐而并。
   const searchOn = billionsEnabled('SEARCH');
-  const twitterOn = billionsEnabled('TWITTER');
+  // 13-12：TWITTER 能力闸已删 —— billions_twitter 工具去重（与 search 的社交源
+  // 重复且走另一个计费指标）。但预抓的 twitter 段必须留下：它是信息面分析师
+  // 唯一拿到社交情绪的途径（预抓不走工具）。现跟随 SEARCH 闸。
   const webOn = webSearchEnabled();
   const sections: string[] = [];
-  if (searchOn || twitterOn) {
+  if (searchOn) {
     let client = deps.client;
-    // 惰性构造:两个开关都关时根本不建 client(旧实现同语义)。
+    // 惰性构造:开关都关时根本不建 client(旧实现同语义)。
     const getClient = (): BillionsClient => (client ??= new BillionsClient());
     const active = getClient();
     const keyOn = active.hasApiKey; // 主闸：无 key 亿信路径静默关闭
@@ -157,7 +159,7 @@ export async function prefetchMaterials(ticker: string, deps: PrefetchDeps = {})
     if (searchOn && keyOn) {
       for (const source of SEARCH_SOURCES) tasks.push(searchSection(active, ticker, source));
     }
-    if (twitterOn && keyOn) tasks.push(twitterSection(active, ticker));
+    if (keyOn) tasks.push(twitterSection(active, ticker));
     for (const section of await Promise.all(tasks)) sections.push(section);
     throwIfAborted(signal); // 并发段结束就看一眼：取消后不再发联网回退请求
   }

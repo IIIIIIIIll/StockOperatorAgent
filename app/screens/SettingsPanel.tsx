@@ -29,7 +29,6 @@ const SWITCH_ROWS: Array<{ key: keyof SettingsState['switches']; label: string; 
   { key: 'billionsMaster', label: '亿信总闸', group: 'master' },
   { key: 'findb', label: '亿信 · 金融问数(FINDB)', group: 'capability' },
   { key: 'search', label: '亿信 · 搜索(SEARCH)', group: 'capability' },
-  { key: 'twitter', label: '亿信 · 社交平台(TWITTER)', group: 'capability' },
   { key: 'fetch', label: '亿信 · 数据抓取(FETCH)', group: 'capability' },
   { key: 'graph', label: '亿信 · 产业图谱(GRAPH)', group: 'capability' },
   { key: 'entity', label: '亿信 · 实体抽取(ENTITY)', group: 'capability' },
@@ -39,7 +38,6 @@ const SWITCH_ROWS: Array<{ key: keyof SettingsState['switches']; label: string; 
 const CAP_ROWS: Array<{ key: keyof SettingsState['caps']; label: string }> = [
   { key: 'webSearchMax', label: '联网搜索(WEB_SEARCH)调用上限' },
   { key: 'searchMax', label: '亿信搜索(SEARCH)调用上限' },
-  { key: 'twitterMax', label: '亿信社交(TWITTER)调用上限' },
   { key: 'fetchMax', label: '亿信抓取(FETCH)调用上限' },
   { key: 'graphMax', label: '亿信产业图谱(GRAPH)调用上限' },
   { key: 'entityMax', label: '亿信实体抽取(ENTITY)调用上限' },

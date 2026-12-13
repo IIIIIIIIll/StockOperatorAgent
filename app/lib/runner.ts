@@ -16,7 +16,6 @@ import { capabilities } from './capabilities.ts';
 import { getMarketIntel, makeProxyMcpFetch } from '../../src/mcp.ts';
 import { fetchGoogleNews, makeProxyNewsFetch, newsIntelText, newsQueryFor } from '../../src/news/googleNews.ts';
 import { BillionsApiError, BillionsClient, makeProxyBillionsFetch } from '../../src/billionsClient.ts';
-import { envValue } from '../../src/env.ts';
 import { billionsEnabled } from '../../src/switches.ts';
 import { makeBillionsTools } from '../../src/billionsTools.ts';
 import { DEMO_F10_KEY, demoDataKey, f10Key } from '../../src/metaKeys.ts';
@@ -210,12 +209,11 @@ export function buildLlm(cfg: LlmConfig | null, proxyBase?: string): unknown {
 async function finDbQuery(
   client: BillionsClient,
   query: string,
-  forcedMode: 'deep' | undefined,
 ): Promise<Record<string, unknown>> {
   try {
-    return await client.finDb(query, undefined, forcedMode);
+    return await client.finDb(query, undefined, undefined);
   } catch (err) {
-    if (forcedMode !== 'deep' && err instanceof BillionsApiError && err.code === 'not_matched') {
+    if (err instanceof BillionsApiError && err.code === 'not_matched') {
       return client.finDb(query, undefined, 'deep');
     }
     throw err;
@@ -234,15 +232,13 @@ export async function makeBillionsIntel(
   // 亿信 CORS:web 端实际 POST 响应无 ACAO 头 → 同源 /billions-proxy 代理;
   // Node/RN 直连零变化(webBillionsFetch 单点判定,见下)。
   const client = new BillionsClient({ apiKey, fetch: webBillionsFetch() ?? undefined });
-  // FINDB 深度模式：env BILLIONS_FINDB_MODE=deep 强制。此前 client.finDb 的
-  // mode 参数没有调用方传值（死参数，12-13 补）。仅认字面 'deep'，其余值
-  // （拼错/空串/大小写）一律当作未指定。
-  // 注意：本开关只影响这一条图前金融问数，与 SEARCH/TWITTER 检索无关。
-  const forcedMode = envValue('BILLIONS_FINDB_MODE') === 'deep' ? 'deep' : undefined;
+  // 13-12：这里原有一个 env BILLIONS_FINDB_MODE=deep 的“强制 deep”通道，已删。
+  // 理由：web 端 envValue 恒 undefined（没有 process），只有 Node/RN 能拿到，
+  // 而 not_matched 自动改档已覆盖真实场景 —— 留着就是一条半瘫的旁路。
   const query = `查询${ticker}的最新财务数据和近期行情表现，包括营收、净利润、市盈率等关键指标。`;
   let text: string;
   try {
-    const data = await finDbQuery(client, query, forcedMode);
+    const data = await finDbQuery(client, query);
     // 等回来时已经取消 → 丢弃结果，不把陈旧情报注进已作废的那一轮上下文。
     if (signal?.aborted) return undefined;
     const results = (data?.result ?? []) as Array<{ content?: unknown }>;
@@ -323,7 +319,7 @@ export function assembleTools(
   const billions = makeBillionsTools({
     apiKey: keys.billionsApiKey || undefined,
     ...(billionsFetch ? { fetch: billionsFetch } : {}),
-    ...(caps ? { maxCallsByCap: { SEARCH: caps.searchMax, TWITTER: caps.twitterMax, FETCH: caps.fetchMax, GRAPH: caps.graphMax, ENTITY: caps.entityMax } } : {}),
+    ...(caps ? { maxCallsByCap: { SEARCH: caps.searchMax, FETCH: caps.fetchMax, GRAPH: caps.graphMax, ENTITY: caps.entityMax } } : {}),
   });
   tools.push(...billions);
   return tools;

@@ -186,19 +186,20 @@ describe('BillionsInformationAnalyst 亿信预抓（R1/R2,离线注入 fake clie
     expect(query).toContain('检索到的信息面素材');
   });
 
-  it('SEARCH 关 + TWITTER 开 → 仅 twitter 节', async () => {
+  it('SEARCH 关 → 亿信零请求（twitter 预抓现跟随 SEARCH），仅联网回退', async () => {
+    // 13-12：TWITTER 能力闸已删，twitter 预抓跟随 SEARCH（它不再有独立开关）。
     const { client, calls: clientCalls } = makeFakeBillionsClient({
       twitterSearch: async () => ({ result: [{ content: [{ title: '@u: 推文', snippet: '正文', extra: { username: 'u' } }] }] }),
     });
     const { query, calls: webCalls } = await runAnalyst(
       async () => [{ title: 'x', link: 'y', snippet: 'z' }],
-      { BILLIONS_DISABLED: undefined, BILLIONS_SEARCH_DISABLED: '1', WEB_SEARCH_DISABLED: '1' },
+      { BILLIONS_DISABLED: undefined, BILLIONS_SEARCH_DISABLED: '1' },
       client,
     );
-    expect(clientCalls.map((c) => c.method)).toEqual(['twitterSearch']);
-    expect(webCalls).toEqual([]);
-    expect(query).toContain('【推特检索结果】');
-    expect(query).toContain('- @u — 正文');
+    expect(clientCalls).toEqual([]);
+    expect(webCalls).toHaveLength(1); // 亿信全关 → 联网回退补上
+    expect(query).toContain('【联网搜索结果】');
+    expect(query).not.toContain('【推特检索结果】');
   });
 
   it('亿信全失败 + web 关 → 失败注明分节进 context（不 raise）', async () => {

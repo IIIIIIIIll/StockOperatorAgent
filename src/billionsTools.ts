@@ -17,7 +17,6 @@ import { envValue } from './env.ts';
 
 export const BILLIONS_DEFAULT_MAX: Record<BillionsCapKey, number> = {
   SEARCH: 3,
-  TWITTER: 2,
   FETCH: 3,
   GRAPH: 2,
   ENTITY: 2,
@@ -43,7 +42,9 @@ export function summarizeSearchResults(data: Record<string, unknown>): string {
   return `【亿信检索结果】\n${lines.join('\n')}`;
 }
 
-/** twitter 响应 → 带标题的 Markdown 列表；无有效条目 → 占位文本。 */
+/** 推特响应 → 带标题的 Markdown 列表；无有效条目 → 占位文本。
+ *  13-12：`billions_twitter` 工具已删（与 `billions_search` 的社交源重复且走另一
+ *  个计费指标）。本函数保留给信息面预抓（src/prefetch.ts 直连 twitterSearch）。 */
 export function summarizeTweets(data: Record<string, unknown>): string {
   const lines: string[] = [];
   for (const item of collectContentItems(data)) {
@@ -89,7 +90,7 @@ async function cappedCall(
 }
 
 /** 亿信能力键（对齐 env BILLIONS_{CAP}_MAX_CALLS 与 settings.caps 五值）。 */
-export type BillionsCapKey = 'SEARCH' | 'TWITTER' | 'FETCH' | 'GRAPH' | 'ENTITY';
+export type BillionsCapKey = 'SEARCH' | 'FETCH' | 'GRAPH' | 'ENTITY';
 
 interface BillionsToolOpts {
   /** 测试注入点（house style 无 mock 框架）——BillionsClient 形状。 */
@@ -99,8 +100,8 @@ interface BillionsToolOpts {
   /** 单次 run 调用硬上限；缺省读 env BILLIONS_{CAP}_MAX_CALLS 或默认值。
    *  单工具工厂等价于对应能力的注入；三件套工厂由 maxCallsByCap 按能力路由。 */
   maxCalls?: number;
-  /** 分能力上限（settings.caps 接线）：search→SEARCH、twitter→TWITTER、
-   *  fetch→FETCH，优先于 maxCalls 与 env/默认；字段缺失或非法值（NaN/<=0/
+  /** 分能力上限（settings.caps 接线）：search→SEARCH、fetch→FETCH，
+   *  graph→GRAPH、entity→ENTITY。优先于 maxCalls 与 env/默认；字段缺失或非法值（NaN/<=0/
    *  非数字）回退 env/默认。 */
   maxCallsByCap?: Partial<Record<BillionsCapKey, number>>;
   /** fetch 注入（透传 client；仅测试用）。 */
@@ -138,7 +139,12 @@ const SEARCH_SOURCES = [
 
 /** fetch 的 doc_id source 枚举（含 meeting 兼容别名 expert）。 */
 const FETCH_SOURCES = [
-  'announcement', 'report', 'meeting', 'expert',
+  // 13-12 实测（本账号）：announcement 的 doc_id 取文 200；report / meeting
+  // (含别名 expert) 一律 403 {"message":"Fetch admission denied"} —— 订阅不含
+  // 研报/纪要全文。这三个取文值先从 schema 剪掉，模型就不会发起注定失败的调用。
+  // client（src/billionsClient.ts FetchDocOptions.source）仍保留支持：开通后
+  // 把它们加回本数组即可，不需要改 client。
+  'announcement',
   'twitter', 'weibo', 'zhihu', 'wechat_mp', 'reddit', 'threads', 'telegram', 'instagram', 'pipixia', 'lemon8',
 ] as const;
 
@@ -212,45 +218,6 @@ export function makeBillionsSearchTool(opts: BillionsToolOpts = {}): ToolLike | 
             publishedBefore: argStr(args, 'publishedBefore', 'published_before'),
           });
           return summarizeSearchResults(data);
-        },
-      );
-    },
-  };
-}
-
-const TWITTER_SCHEMA = {
-  type: 'object',
-  properties: {
-    query: { type: 'string', description: '检索查询词' },
-    count: { type: 'number', description: '返回条数(默认 5)' },
-    search_mode: { type: 'string', enum: ['fast', 'advanced', 'expert'], description: 'fast 快(默认) / advanced / expert 更慢更全' },
-  },
-  required: ['query'],
-};
-
-/** 构造亿信 twitter 检索工具；开关关/无 key → undefined。 */
-export function makeBillionsTwitterTool(opts: BillionsToolOpts = {}): ToolLike | undefined {
-  if (!billionsCapEnabled('TWITTER', opts.apiKey)) return undefined;
-  const maxCalls = maxCallsFor('TWITTER', opts.maxCallsByCap?.TWITTER ?? opts.maxCalls);
-  const calls = [0];
-  return {
-    name: 'billions_twitter',
-    description: '亿信推特检索（X/推特财经讨论），可了解该股票的市场舆论与实时动态。search_mode 深度：fast 快（默认）、advanced / expert 更慢但结果更全。单次 run 内调用有次数上限，超限返回占位提示。查询失败时返回占位文本。',
-    schema: TWITTER_SCHEMA,
-    invoke: async (args: Record<string, unknown>) => {
-      const client = makeClient(opts);
-      return cappedCall(
-        calls, maxCalls,
-        '（已达本次运行推特检索上限（{max_calls} 次），请聚焦最关键的问题再检索）',
-        '（亿信推特检索失败：{exc}）',
-        '亿信 twitter 检索失败:',
-        async () => {
-          const mode = String(args.searchMode ?? args.search_mode ?? 'fast');
-          const data = await client.twitterSearch(String(args.query ?? ''), {
-            searchMode: mode,
-            count: Number(args.count ?? 5),
-          });
-          return summarizeTweets(data);
         },
       );
     },
@@ -416,16 +383,14 @@ export function makeBillionsEntityTool(opts: BillionsToolOpts = {}): ToolLike | 
   };
 }
 
-/** 亿信工具五件套（按各自开关 + 主闸 key 过滤）；全部关/无 key → 空数组。 */
+/** 亿信工具四件套（按各自开关 + 主闸 key 过滤）；全部关/无 key → 空数组。 */
 export function makeBillionsTools(opts: BillionsToolOpts = {}): ToolLike[] {
   const tools: ToolLike[] = [];
   const search = makeBillionsSearchTool(opts);
-  const twitter = makeBillionsTwitterTool(opts);
   const fetch = makeBillionsFetchTool(opts);
   const graph = makeBillionsIndustryGraphTool(opts);
   const entity = makeBillionsEntityTool(opts);
   if (search) tools.push(search);
-  if (twitter) tools.push(twitter);
   if (fetch) tools.push(fetch);
   if (graph) tools.push(graph);
   if (entity) tools.push(entity);

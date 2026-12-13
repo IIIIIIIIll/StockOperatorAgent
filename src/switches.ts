@@ -30,7 +30,6 @@ export interface CapabilitySwitches {
   billions: boolean; // 亿信总闸
   findb: boolean; // 金融问数
   search: boolean; // 搜索
-  twitter: boolean; // 社交平台
   fetch: boolean; // 数据抓取
   graph: boolean; // 产业图谱问数(ominigraphsearch)
   entity: boolean; // 实体抽取对齐(findataea)
@@ -40,18 +39,17 @@ export interface CapabilitySwitches {
 let current: CapabilitySwitches | null = null;
 
 /** 亿信能力开关 → 语义 enabled:主闸(billions) 且 能力闸(cap 小写字段)。
- *  cap: FINDB/SEARCH/TWITTER/FETCH/ANALYST。无 key 约束(现状)——key 判定在
+ *  cap: FINDB/SEARCH/FETCH/GRAPH/ENTITY/ANALYST。无 key 约束(现状)——key 判定在
  *  billionsTools.billionsCapEnabled 单点承担。
  *
  *  2026-11 整改:本谓词原住 src/committee.ts,而 agents.ts / billionsTools.ts 反向
  *  import 它 —— 形成 committee ↔ agents 循环(committee 已 import agents 的 7 个
  *  角色类)。该循环已直接造成一次线上回归(动态 import 绕循环 → Expo dev bundle
  *  失败,2026-08-15)。谓词只需 getCapabilitySwitches(),搬到这里彻底断开。 */
-type CapabilityFlag = 'findb' | 'search' | 'twitter' | 'fetch' | 'graph' | 'entity' | 'analyst';
+type CapabilityFlag = 'findb' | 'search' | 'fetch' | 'graph' | 'entity' | 'analyst';
 const BILLIONS_CAP_FIELD: Record<string, CapabilityFlag> = {
   FINDB: 'findb',
   SEARCH: 'search',
-  TWITTER: 'twitter',
   FETCH: 'fetch',
   GRAPH: 'graph',
   ENTITY: 'entity',
@@ -90,7 +88,6 @@ export function fromEnv(): CapabilitySwitches {
     billions: enabled('BILLIONS_DISABLED'),
     findb: enabled('BILLIONS_FINDB_DISABLED'),
     search: enabled('BILLIONS_SEARCH_DISABLED'),
-    twitter: enabled('BILLIONS_TWITTER_DISABLED'),
     fetch: enabled('BILLIONS_FETCH_DISABLED'),
     graph: enabled('BILLIONS_GRAPH_DISABLED'),
     entity: enabled('BILLIONS_ENTITY_DISABLED'),

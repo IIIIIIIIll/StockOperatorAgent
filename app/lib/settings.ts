@@ -14,7 +14,6 @@ export interface SwitchState {
   billionsMaster: boolean; // 亿信总闸
   findb: boolean; // 金融问数
   search: boolean; // 搜索
-  twitter: boolean; // 社交平台
   fetch: boolean; // 数据抓取
   graph: boolean; // 产业图谱问数(ominigraphsearch)
   entity: boolean; // 实体抽取对齐(findataea)
@@ -24,7 +23,6 @@ export interface SwitchState {
 export interface CapsState {
   webSearchMax: number; // 联网搜索单次分析上限(默认 5)
   searchMax: number; // 默认 3
-  twitterMax: number; // 默认 2
   fetchMax: number; // 默认 3
   graphMax: number; // 默认 2
   entityMax: number; // 默认 2
@@ -49,7 +47,7 @@ export interface SettingsState {
 
 const DEFAULT_SWITCHES: SwitchState = {
   tdxMcp: true, webSearch: true, billionsMaster: true,
-  findb: true, search: true, twitter: true, fetch: true, graph: true, entity: true, analyst: true,
+  findb: true, search: true, fetch: true, graph: true, entity: true, analyst: true,
 };
 
 // caps 默认值单一来源 = billionsTools.BILLIONS_DEFAULT_MAX（UI 面板默认与
@@ -57,7 +55,6 @@ const DEFAULT_SWITCHES: SwitchState = {
 const DEFAULT_CAPS: CapsState = {
   webSearchMax: WEB_SEARCH_DEFAULT_MAX_CALLS,
   searchMax: BILLIONS_DEFAULT_MAX.SEARCH,
-  twitterMax: BILLIONS_DEFAULT_MAX.TWITTER,
   fetchMax: BILLIONS_DEFAULT_MAX.FETCH,
   graphMax: BILLIONS_DEFAULT_MAX.GRAPH,
   entityMax: BILLIONS_DEFAULT_MAX.ENTITY,
@@ -69,7 +66,6 @@ function sanitizeCaps(caps: CapsState): CapsState {
   return {
     webSearchMax: normalizeMaxCalls(caps.webSearchMax, DEFAULT_CAPS.webSearchMax),
     searchMax: normalizeMaxCalls(caps.searchMax, DEFAULT_CAPS.searchMax),
-    twitterMax: normalizeMaxCalls(caps.twitterMax, DEFAULT_CAPS.twitterMax),
     fetchMax: normalizeMaxCalls(caps.fetchMax, DEFAULT_CAPS.fetchMax),
     graphMax: normalizeMaxCalls(caps.graphMax, DEFAULT_CAPS.graphMax),
     entityMax: normalizeMaxCalls(caps.entityMax, DEFAULT_CAPS.entityMax),
@@ -234,7 +230,6 @@ export function switchesToCapabilities(s: SettingsState): CapabilitySwitches {
     billions: s.switches.billionsMaster,
     findb: s.switches.findb,
     search: s.switches.search,
-    twitter: s.switches.twitter,
     fetch: s.switches.fetch,
     graph: s.switches.graph,
     entity: s.switches.entity,

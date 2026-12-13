@@ -48,7 +48,9 @@ export interface Role extends RoleSpec {
  * 或联网路径（webSearchEnabled）——三谓词均读 config(面板/注入;Node 直配 env
  * 由 fromEnv 反推),web 开时经 /web-search/DDG 兜底预抓。 */
 export function informationAnalystEnabled(): boolean {
-  return billionsEnabled('ANALYST') && (billionsEnabled('SEARCH') || billionsEnabled('TWITTER') || webSearchEnabled());
+  // 13-12：TWITTER 能力闸已删（billions_twitter 工具去重后只留预抓路径，
+  // 它现在跟随 SEARCH 开关）。
+  return billionsEnabled('ANALYST') && (billionsEnabled('SEARCH') || webSearchEnabled());
 }
 
 type AgentFactory = (
