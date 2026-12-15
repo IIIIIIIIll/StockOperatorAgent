@@ -2,7 +2,7 @@
 
 - **来源**：`docs/code-review-2026-11-19.md`（全仓 r3 评审，1×P0 / 18×P1 / 51×P2）+
   `docs/code-review-2026-12-15.md`（全仓 r4 评审，0×P0 / 5×P1 / 18×P2 / 10×P3 新增）+
-  `docs/code-review-2026-11-09.md`、`docs/hk-us-cn-parity-gaps.md` 里「明确不做 / 仍开着」的段落。
+  `docs/code-review-2026-12-15-r2.md`（修复后复核，0×P0 / 0×P1 / 11×P2 / 12×P3 新增）+  `docs/code-review-2026-11-09.md`、`docs/hk-us-cn-parity-gaps.md` 里「明确不做 / 仍开着」的段落。
 - **为什么要这个文件**：r3 的 51 条原始分 lane 报告在 `.scratch/review-r3/lanes/`，
   而 `.scratch` 在 `.gitignore:33` 里。换机器 / 重新 clone 后那份证据就没了，
   `code-review-2026-11-19.md` 里「其余 40+ 条见 lanes/」会指向不存在的文件。
@@ -221,3 +221,40 @@ node --experimental-transform-types tools/desktop-probe.mts   # 桌面接线（�
 | R4-31 | `desktop/main.mjs:89-101` | 解密 key 的 catch 无区分，瞬时读错误会生成新 key 覆盖旧 settings-key.bin | 已修（1fbe4db） |
 | R4-32 | `.trellis/spec/ts/index.md:37,52,59-68` + `testing.md:45-49` | 架构契约表仍写 8 条，实际 test/architecture.test.ts 已 16 条 | 已修（3dc33be） |
 | R4-33 | `README.md:126-131,148-149` | 发版清单声称校验 lockfile `packages[""].version`（门禁未校）且漏 secret-scan | 已修（1fbe4db + 3dc33be） |
+
+## 七、2026-12-15 修复后复核（r5，11×P2 / 12×P3）
+
+> 4 个只读 reviewer 审 HEAD `7bdb91a`；详细证据见 `docs/code-review-2026-12-15-r2.md`。全部为本轮新增待修项（含上轮修复引入的回归与测试/文档缺口）；原 R4/r3 状态见 §四/§六。
+
+### P2（11）
+
+| id | 位置 | 问题 | 状态 |
+|---|---|---|---|
+| R5-01 | `desktop/main.mjs:105-109` + `desktop/child.mjs:227-245` | key 读取/解密失败返回 null 退明文后端；加密 `soa-settings.json` 被当普通 JSON 读空，下次保存可能覆盖旧设置 | 待修 |
+| R5-02 | `src/events.ts:263` + `src/prefetch.ts:167` | 信息面 prefetch 联网回退未传 region，HK/US 仍回 cn-zh（旧 #4 只修了 assembleTools） | 待修 |
+| R5-03 | `app/lib/analysisController.ts:575-581,679-687` | preflight/outer catch 缺 `timedOut` 守卫；看门狗后晚到拒绝覆盖中止横幅 | 待修 |
+| R5-04 | `app/lib/analysisController.ts:270-274` + `app/hooks/useAnalysis.ts:185-190` | dispose 清 watchdog 但不中止/收尾在飞 run，重挂也不重新 arm watchdog | 待修 |
+| R5-05 | `app/lib/analysisController.ts:572-583` | R4-12 preflight 排除 `platform==='web'`，而 Electron 桌面渲染层是 web，桌面冷启动仍绕过 ensureStoreReady | 待修 |
+| R5-06 | `app/lib/proxies.cjs:362-364,780-782` | 背压等待只监听 drain，无 close/error 逃逸；客户端断开时 handler 永久挂起 | 待修 |
+| R5-07 | `src/webSearch.ts:70,99,211,225,252` + `src/prefetch.ts:113` | DDG/Tavily 响应体读取在超时窗外，prefetch 调用未 race abort（R4-09 同类漏网） | 待修 |
+| R5-08 | `src/store-idb.ts:104-111` | onversionchange 关闭连接但不清 dbPromise/readyPromise，后续写事务全失败直到刷新 | 待修 |
+| R5-09 | `desktop/main.mjs`（R4-15/R4-31） | 桌面主进程零测试覆盖，ENOENT/其他错误分支与启动 catch 无护栏 | 待修 |
+| R5-10 | `app/screens/DataScreen.tsx:138-149` + `app/components/ReportContent.tsx:47` 等 | R4-25 STALE_CELLS 三键与 L6-8 useMemo 无断言，删掉仍全绿 | 待修 |
+| R5-11 | `app/lib/desktopBridge.ts:96-97` | 桌面 loadError 一次性快照；child 修复文件后 renderer 仍永久报本地数据损坏 | 待修 |
+
+### P3（12）
+
+| id | 位置 | 问题 | 状态 |
+|---|---|---|---|
+| R5-12 | `app/App.tsx:381-383` | openRun 晚到 .then 无条件关抽屉，若用户已返回菜单/打开设置会误关当前页 | 待修 |
+| R5-13 | `src/store-file.ts:309-326` | meta 合并写失败时，在飞期间新 setMeta 的版本无补写重试，flush 后仅存内存 | 待修 |
+| R5-14 | `src/store-file.ts:282` | `_meta` 守卫大小写敏感，`_META` 在大小写不敏感卷与 `_meta.json` 冲突 | 待修 |
+| R5-15 | `src/store-file.ts:160-176` | `_meta.json` 损坏重写成功后不清 readFailures，getLastLoadError 永久返回旧错 | 待修 |
+| R5-16 | `src/llm.ts:265-283` | HTTP 200 合法 JSON 但无 choices（`{}`）仍判 LLM 可达 | 待修 |
+| R5-17 | `src/llm.ts:183,204,264` | LLM 探测 fetch/body 无超时，面板可卡在 checking | 待修 |
+| R5-18 | `test/use-analysis.test.ts:229-240` | cancel 复位测试假绿：runner 立即 resolve，cancel 从未执行 | 待修 |
+| R5-19 | `docs/code-review-2026-12-15.md:16-19,229` | 文档称全部已补回归测试，但 e2e/桌面/spec 多项仅人工/代码复核 | 待修 |
+| R5-20 | `test/architecture.test.ts:122-134,296-306,373-380` | 契约 6 无正例且逐行 scan 漏多行 envValue；契约 5 模板模式漏字符串拼接 key | 待修 |
+| R5-21 | `.trellis/spec/testing.md:15`、`ts/index.md:105`、`architecture.md:103-108`、`README.md:126-131` | 门禁改动后文档漂移（typecheck 范围、release 流程、七处 vs 10 字段） | 待修 |
+| R5-22 | `src/env.ts:4-5` | 注释仍写 3 处 EXPO_PUBLIC 白名单，与新版 env-switches 规则矛盾 | 待修 |
+| R5-23 | `docs/backlog.md:60` | C2 已修指针写 `agents.ts:119`，实际 signal 下传在 `agents.ts:144-149` / `toolLoop.ts:116-121` | 待修 |

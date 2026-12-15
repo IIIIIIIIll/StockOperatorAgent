@@ -13,6 +13,9 @@
   commits `24d0049`、`39b7549`、`1fbe4db`、`5a68973`、`06765b5`、`70c8f4e`、
   `3dc33be`、`42c5354`、`ce6f240`、`40f9755`；复核门禁 `npm run typecheck` 0 错，
   `npm test` **1377 passed / 1 skipped**（98 文件）。
+- **修复后复核**：第二轮 4 个 reviewer 发现 11×P2 / 12×P3 新问题（含回归与测试/文档
+  缺口），见 [`code-review-2026-12-15-r2.md`](./code-review-2026-12-15-r2.md) 与
+  `docs/backlog.md` §七（R5 系列，当前待修）。
 
 ## 新确认 P1（5）
 
