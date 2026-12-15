@@ -336,7 +336,7 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
               <View key={r.report_date} style={styles.opinionCard}>
                 <Text style={styles.opinionBody}>
                   {market === 'cn'
-                    ? `${r.report_date} — EPS ${fmtNumber(f.eps as number, 2)} | 净利润 ${fmtNumber(f.net_profit as number, 0)} | YoY ${fmtNumber(f.net_profit_YoY_rate as number, 2)}% | QoQ ${fmtNumber(f.net_profit_QoQ_rate as number, 2)}% | 销售毛利率 ${fmtNumber(salesGrossMargin(profit, r.report_date), 2)}% | ROE ${fmtNumber(f.net_worth_return_rate as number, 2)}% | 每股净资产 ${fmtNumber(f.net_worth_per_share as number, 2)} | 每股现金流 ${fmtNumber(f.cash_flow_per_share as number, 2)}`
+                    ? `${r.report_date} — EPS ${fmtNumber(f.eps as number, 2)} | 净利润 ${fmtNumber(f.net_profit as number, 0)} | YoY ${fmtNumber(f.net_profit_YoY_rate as number, 2)}% | QoQ ${fmtNumber(f.net_profit_QoQ_rate as number, 2)}% | 销售毛利率 ${fmtNumber(salesGrossMargin(profit, r.report_date, f), 2)}% | ROE ${fmtNumber(f.net_worth_return_rate as number, 2)}% | 每股净资产 ${fmtNumber(f.net_worth_per_share as number, 2)} | 每股现金流 ${fmtNumber(f.cash_flow_per_share as number, 2)}`
                     : `${r.report_date} — EPS ${fmtNumber(f.eps as number, 2)} | 净利润 ${fmtNumber(f.net_profit as number, 0)} | 营收 ${fmtNumber(f.total_income as number, 0)} | 净利YoY ${fmtNumber(f.net_profit_YoY_rate as number, 2)}% | 净利环比 ${fmtNumber(f.net_profit_QoQ_rate as number, 2)}%`}
                 </Text>
               </View>
