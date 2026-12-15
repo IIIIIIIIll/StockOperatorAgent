@@ -135,6 +135,35 @@ describe('classifyChatResponse · 401/403 分流', () => {
     expect(r.ok).toBe(true);
     expect(r.message).toContain('pong');
   });
+
+  it('200 + 非 JSON body(SPA/门户)→ ok:false 并提示检查 /v1(R4-24)', async () => {
+    const r = await classifyChatResponse(
+      new Response('<!doctype html><html><body>portal</body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+      'ark.example.com',
+      CFG.model,
+      15,
+    );
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('非 JSON');
+    expect(r.message).toContain('/v1');
+  });
+
+  it('200 + application/json 但非法 JSON → ok:false(R4-24)', async () => {
+    const r = await classifyChatResponse(
+      new Response('<html>not json</html>', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+      'ark.example.com',
+      CFG.model,
+      9,
+    );
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('/v1');
+  });
 });
 
 describe('probeLlmReachability · 请求头净化(R-04)', () => {
@@ -180,7 +209,12 @@ describe('probeLlmReachability · 请求头净化(R-04)', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].headers.Authorization).toBe('Bearer sk-abc');
     // 整条请求(URL/头/体)不得残留 NUL 或 DEL
-    expect(JSON.stringify(seen[0])).not.toMatch(/[\u0000\u007F]/);
+    const raw = JSON.stringify(seen[0]);
+    const hasControl = [...raw].some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code === 0 || code === 0x7f;
+    });
+    expect(hasControl).toBe(false);
     expect(JSON.parse(seen[0].body).model).toBe('deepseek-v4.1-flash');
     expect(JSON.parse(seen[0].body).base).toBe('https://ark.example.com/api/v3');
   });

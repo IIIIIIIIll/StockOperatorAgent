@@ -8,13 +8,38 @@
 import { ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
 import { safeProgress, type ProgressUpdater } from './progress.ts';
-import { raceAbort, throwIfAborted } from './timeout.ts';
+import { isAbortError, raceAbort, throwIfAborted } from './timeout.ts';
 import { error, warn } from './log.ts';
 
 export const MAX_TOOL_ROUNDS = 15;
 
 const FINAL_ROUND_INSTRUCTION =
   '工具调用轮数已用尽。请基于以上全部信息（包括联网搜索结果）直接给出完整、明确的最终回答，不要再调用任何工具。';
+
+/** 消息 content → 文本。数组内容块取文本段 join(与 retry.extractDeltaText 同口径);
+ *  null/undefined → 空串(不得产出 "undefined");对象无 text 字段 → 空串
+ *  (不再盲 String() 成 "[object Object]")。 */
+export function contentToText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (content === null || content === undefined) return '';
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === 'string') return block;
+        if (typeof block === 'object' && block !== null && 'text' in block) {
+          const text = (block as { text?: unknown }).text;
+          return typeof text === 'string' ? text : '';
+        }
+        return '';
+      })
+      .join('');
+  }
+  if (typeof content === 'object') {
+    const text = (content as { text?: unknown }).text;
+    return typeof text === 'string' ? text : '';
+  }
+  return String(content);
+}
 
 export interface ToolLike {
   name: string;
@@ -91,7 +116,7 @@ export async function invokeWithTools(
       return streamWithRetry(llm as StreamableLlm, payload, config, { onDelta, onRetry, signal });
     }
     const out = (await invokeWithRetry(llm, payload, config, { signal })) as { content: unknown; tool_calls?: unknown };
-    const text = typeof out.content === 'string' ? out.content : String(out.content);
+    const text = contentToText(out.content);
     if (text) onDelta?.(text);
     return out;
   };
@@ -101,9 +126,7 @@ export async function invokeWithTools(
     const toolCalls = response.tool_calls as
       | Array<{ name: string; args: Record<string, unknown>; id: string }>
       | undefined;
-    const finalContent = typeof response.content === 'string' ? response.content : String(response.content);
     if (!toolCalls?.length) {
-      void finalContent;
       return { response, messages: [...messages, response as BaseMessage], closingFallback: null };
     }
     // 轮末 tool_calls 非空 → 回滚该轮已流出文本(经 roleStatus 'retry' 通道清 partial);
@@ -138,6 +161,9 @@ export async function invokeWithTools(
           content = await raceAbort(Promise.resolve(tool.invoke(call.args)), signal);
           if (Array.isArray(content)) content = content[0]; // content_and_artifact 形态
         } catch (err) {
+          // 取消 ≠ 工具失败:AbortError 必须原样上抛,不得写成占位 ToolMessage
+          // 污染对话轨迹(R4-06)。
+          if (isAbortError(err)) throw err;
           warn(`工具 ${call.name} 执行失败,已降级为占位文本: ${(err as Error).message}`);
           // 占位文本必须带工具名:写死「联网搜索失败」时,模型看到的是「web_search
           // 失败」而调用的其实是别的工具 → 会换工具重试、白烧轮次与 token
@@ -150,7 +176,7 @@ export async function invokeWithTools(
         warn(`工具 ${call.name} 未注册,已降级为占位文本`);
         content = `（未找到工具 ${call.name}）`;
       }
-      messages.push(new ToolMessage({ content: String(content), tool_call_id: call.id }));
+      messages.push(new ToolMessage({ content: contentToText(content), tool_call_id: call.id }));
     }
     safeProgress(progressUpdater, '工具执行完成。。。');
   }
@@ -167,7 +193,7 @@ export async function invokeWithTools(
     messages.push(['human', FINAL_ROUND_INSTRUCTION]);
     const final = await roundCall({ query: messages });
     const finalToolCalls = final.tool_calls as Array<{ name: string }> | undefined;
-    const finalText = typeof final.content === 'string' ? final.content : String(final.content ?? '');
+    const finalText = contentToText(final.content);
     const disobeyed = (finalToolCalls?.length ?? 0) > 0;
     const names = (finalToolCalls ?? []).map((c) => c.name).join(', ');
     if (disobeyed || !finalText.trim()) {

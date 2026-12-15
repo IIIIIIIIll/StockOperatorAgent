@@ -37,22 +37,25 @@ export interface LlmConfig {
  *  env 注入优先（测试）；缺省 → envValue 逐键读取（env.ts 单点）。 */
 export function readLlmEnv(env?: Record<string, string | undefined>): LlmConfig {
   const e = env ?? defaultLlmEnv();
-  const missing = REQUIRED.filter((name) => !(e[name] ?? '').trim());
+  // 先净化再校验:粘贴/输入法带入的 NUL/控制字符必须先剥掉,否则
+  // `\u0000https://…` 会被前缀校验误拒(C8),与 llmBaseUrlError 同口径。
+  const value = (name: string): string => sanitizeLlmValue(e[name] ?? '');
+  const missing = REQUIRED.filter((name) => !value(name));
   if (missing.length) {
     throw new MissingLlmConfigError(
       `缺少 LLM 配置：${missing.join(' / ')}（详见 .env.example）`,
     );
   }
-  const baseUrl = (e.LLM_BASE_URL as string).trim();
+  const baseUrl = value('LLM_BASE_URL');
   if (!/^https?:\/\//.test(baseUrl)) {
     throw new MissingLlmConfigError(LLM_BASE_URL_ERROR);
   }
   const cfg: LlmConfig = {
-    apiKey: (e.LLM_API_KEY as string).trim(),
-    model: (e.LLM_MODEL as string).trim(),
+    apiKey: value('LLM_API_KEY'),
+    model: value('LLM_MODEL'),
     baseUrl,
   };
-  const effort = (e.LLM_REASONING_EFFORT ?? '').trim();
+  const effort = value('LLM_REASONING_EFFORT');
   if (effort) cfg.reasoningEffort = effort;
   return cfg;
 }
@@ -62,7 +65,12 @@ export function readLlmEnv(env?: Record<string, string | undefined>): LlmConfig 
  *  但 undici(web/Node) 回 400、OkHttp(RN) 回 404,表面看像「路径或模型不存在」，
  *  用户无从自行诊断。三键共用这一道净化(键/模型/URL 同一来源、同一风险)。 */
 export function sanitizeLlmValue(v: string): string {
-  return v.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  let out = '';
+  for (const ch of v) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code > 0x1f && code !== 0x7f) out += ch;
+  }
+  return out.trim();
 }
 
 /** 构造 OpenAI 兼容 LLM(全库唯一 ChatOpenAI 构造点,对齐 Python make_llm)。
@@ -261,8 +269,14 @@ export async function classifyChatResponse(
       info(`LLM 可达且真实回复:${host} ${ms}ms 回复「${reply.slice(0, 40)}」`);
       return { ok: true, latencyMs: ms, message: `${ms}ms,回复:「${reply.slice(0, 60) || '(空)'}」` };
     } catch {
-      info(`LLM 可达:${host} ${ms}ms(响应非 JSON)`);
-      return { ok: true, latencyMs: ms, message: `${ms}ms` };
+      // HTTP 200 但 body 非 JSON(SPA/门户/错误页兜底 200)→ 不是可用的 chat
+      // 端点,后续调用必败;判不可达并提示检查 /v1(R4-24)。
+      logError(`LLM 200 但响应非 JSON:${host} ${ms}ms——检查 Base URL 是否含 /v1 或指向了网页门户`);
+      return {
+        ok: false,
+        latencyMs: ms,
+        message: `${ms}ms,响应非 JSON——请检查 Base URL 是否含 /v1（或是否指向网页/门户）`,
+      };
     }
   }
   if (resp.status === 401 || resp.status === 403) {

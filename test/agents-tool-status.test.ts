@@ -90,6 +90,26 @@ describe('completeWithTools 收尾状态守卫(AL2)', () => {
     expect(out.bullish_opinions).toBe('（本轮未产出结论）');
   });
 
+  it('数组内容块 → 报告取文本段(不是 [object Object]),终态 done(C5)', async () => {
+    const { updater, out } = await runComplete([
+      () => ({ content: [{ type: 'text', text: '看多' }, { type: 'text', text: '结论' }] }) as unknown as AIMessage,
+    ]);
+    expect(updater.reports).toEqual([{ key: 'bullish_opinions', content: '看多结论' }]);
+    const last = updater.statuses[updater.statuses.length - 1];
+    expect(last).toEqual({ node: 'bullish_trader', status: 'done' });
+    expect(out.bullish_opinions).toBe('看多结论');
+  });
+
+  it('content undefined → 空串早退占位 + degraded(C5)', async () => {
+    const { updater, out } = await runComplete([
+      () => ({ content: undefined }) as unknown as AIMessage,
+    ]);
+    expect(updater.reports).toEqual([{ key: 'bullish_opinions', content: '（本轮未产出结论）' }]);
+    const last = updater.statuses[updater.statuses.length - 1];
+    expect(last).toEqual({ node: 'bullish_trader', status: 'degraded' });
+    expect(out.bullish_opinions).toBe('（本轮未产出结论）');
+  });
+
   it('正常结论 → 报告原文,终态 done(合规路径行为不变)', async () => {
     const { updater, out } = await runComplete([
       () => toolCall('web_search', {}),

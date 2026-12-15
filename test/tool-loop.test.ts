@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AIMessage, AIMessageChunk, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { invokeWithTools } from '../src/toolLoop.ts';
+import { isAbortError } from '../src/timeout.ts';
 
 // 无 mock 框架:临时替换 console.warn 捕获输出,finally 还原(log.ts warn → console.warn)。
 function captureWarn(): { lines: string[]; restore: () => void } {
@@ -128,6 +129,68 @@ describe('tool loop (AC3)', () => {
     expect(String(toolMsgs[0].content)).toBe('结果:q1'); // Promise 已解包
     expect(String(toolMsgs[1].content)).toBe('（failing_search 执行失败：async-boom）'); // async rejection 被 catch
     expect(String(toolMsgs[0].content)).not.toContain('[object Promise]');
+  });
+
+  it('工具执行前已取消 → 抛 AbortError,不降级为占位 ToolMessage(R4-06)', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const llm = scriptedLlm([
+      () => toolCall('web_search', {}),
+      () => new AIMessage({ content: '取消后不应继续' }),
+    ]);
+    const cap = captureWarn();
+    let err: unknown;
+    try {
+      await invokeWithTools(llm, 'q', { signal: ac.signal }, {
+        tools: [{ name: 'web_search', invoke: () => 'r' }],
+      });
+    } catch (e) {
+      err = e;
+    } finally {
+      cap.restore();
+    }
+    expect(isAbortError(err)).toBe(true);
+    expect(cap.lines.join('\n')).not.toContain('执行失败');
+  });
+
+  it('工具执行中取消 → raceAbort 的 AbortError 原样上抛,不写占位(R4-06)', async () => {
+    const ac = new AbortController();
+    const llm = scriptedLlm([
+      () => toolCall('slow_tool', {}),
+      () => new AIMessage({ content: '取消后不应继续' }),
+    ]);
+    const cap = captureWarn();
+    let err: unknown;
+    try {
+      await invokeWithTools(llm, 'q', { signal: ac.signal }, {
+        tools: [{
+          name: 'slow_tool',
+          invoke: async () => {
+            ac.abort();
+            return '迟到结果';
+          },
+        }],
+      });
+    } catch (e) {
+      err = e;
+    } finally {
+      cap.restore();
+    }
+    expect(isAbortError(err)).toBe(true);
+    expect(cap.lines.join('\n')).not.toContain('执行失败');
+  });
+
+  it('非流式 invoke 的数组内容块 → onDelta 取文本段而非 [object Object](C5)', async () => {
+    const fn = async () => ({
+      content: [
+        { type: 'text', text: '观点' },
+        { type: 'text', text: '结论' },
+      ],
+    });
+    (fn as unknown as { invoke: unknown }).invoke = fn;
+    const deltas: string[] = [];
+    await invokeWithTools(fn, 'q', {}, { tools: [], onDelta: (d) => deltas.push(d) });
+    expect(deltas).toEqual(['观点结论']);
   });
 
   it('rounds exhausted → final round instruction appended (bounded +1 call)', async () => {
@@ -300,6 +363,30 @@ describe('tool loop 收尾轮非合规兜底(AL2)', () => {
       expect(closingFallback).toBe('empty');
       expect(calls).toBe(3); // 两轮 + 有界收尾轮
       expect(cap.lines.join('\n')).toContain('内容为空');
+    } finally {
+      cap.restore();
+    }
+  });
+
+  it('收尾轮数组内容块空白 → 视为空答(empty),不因 String(数组) 误判( C5)', async () => {
+    let calls = 0;
+    const llm = scriptedLlm([
+      () => { calls += 1; return toolCall('web_search', {}); },
+      () => { calls += 1; return toolCall('web_search', {}); },
+      () => {
+        calls += 1;
+        return { content: [{ type: 'text', text: '  ' }] } as unknown as AIMessage;
+      },
+    ]);
+    const cap = captureError();
+    try {
+      const { response, closingFallback } = await invokeWithTools(llm, 'q', {}, {
+        tools: [{ name: 'web_search', invoke: () => 'r' }],
+        maxToolRounds: 2,
+      });
+      expect(response.content).toBe('');
+      expect(closingFallback).toBe('empty');
+      expect(calls).toBe(3);
     } finally {
       cap.restore();
     }

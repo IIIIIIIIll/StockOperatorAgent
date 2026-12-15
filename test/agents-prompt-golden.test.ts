@@ -74,6 +74,30 @@ async function captureInvestment(state: Record<string, unknown>): Promise<string
   return captured;
 }
 
+async function captureBullishRevise(state: Record<string, unknown>): Promise<string> {
+  let captured = '';
+  class Cap extends BullishTrader {
+    async completeWithTools(q: string): Promise<Record<string, unknown>> {
+      captured = q;
+      return {};
+    }
+  }
+  await new Cap(stubLlm() as never, RT).bullish_revise(state);
+  return captured;
+}
+
+async function captureBearishRevise(state: Record<string, unknown>): Promise<string> {
+  let captured = '';
+  class Cap extends BearishTrader {
+    async completeWithTools(q: string): Promise<Record<string, unknown>> {
+      captured = q;
+      return {};
+    }
+  }
+  await new Cap(stubLlm() as never, RT).bearish_revise(state);
+  return captured;
+}
+
 // 重构前实测基线（2026-11-10，`HEAD = 86f24ee`）。
 const GOLDEN_TRADER =
   '\n        现在请基于以下信息，给出你对股票代码600036的看法：\n        基本面报告: \n        FUND\n        \n        趋势报告: \n        TREND\n        \n        技术指标分析报告: \n        TECH\n        \n        \n        信息面分析报告: \n        INFO\n        ';
@@ -138,6 +162,41 @@ describe('R2 query 文本逐字节锁定(重构前后必须全等)', () => {
     const q = await captureBullish({ ...STATE, fundamental_analysis: '（本轮未产出结论，但补充了毛利率）' });
     expect(q).toContain('（本轮未产出结论，但补充了毛利率）');
     expect(q).not.toContain(MISSING_DISCIPLINE_TEXT);
+  });
+
+  // R4-07:修订与经理提示词里的多/空观点同样必须经 promptReportText,
+  // 降级占位不得被当作真实观点喂给下一角色。
+  it('多方修订:双方降级占位 → 显式缺失声明(R4-07)', async () => {
+    const q = await captureBullishRevise({
+      ...STATE,
+      bullish_opinions: [{ content: NO_CONCLUSION_TEXT }],
+      bearish_opinions: [{ content: EXHAUSTED_NO_ANSWER_TEXT }],
+    });
+    expect(q).not.toContain(NO_CONCLUSION_TEXT);
+    expect(q).not.toContain(EXHAUSTED_NO_ANSWER_TEXT);
+    expect(q.split(MISSING_DISCIPLINE_TEXT).length - 1).toBe(2);
+  });
+
+  it('空方修订:双方降级占位 → 显式缺失声明(R4-07)', async () => {
+    const q = await captureBearishRevise({
+      ...STATE,
+      bullish_opinions: [{ content: EXHAUSTED_NO_ANSWER_TEXT }],
+      bearish_opinions: [{ content: NO_CONCLUSION_TEXT }],
+    });
+    expect(q).not.toContain(NO_CONCLUSION_TEXT);
+    expect(q).not.toContain(EXHAUSTED_NO_ANSWER_TEXT);
+    expect(q.split(MISSING_DISCIPLINE_TEXT).length - 1).toBe(2);
+  });
+
+  it('投资经理:多/空观点降级占位 → 显式缺失声明(R4-07)', async () => {
+    const q = await captureInvestment({
+      ...STATE,
+      bullish_opinions: [{ content: NO_CONCLUSION_TEXT }],
+      bearish_opinions: [{ content: EXHAUSTED_NO_ANSWER_TEXT }],
+    });
+    expect(q).not.toContain(NO_CONCLUSION_TEXT);
+    expect(q).not.toContain(EXHAUSTED_NO_ANSWER_TEXT);
+    expect(q.split(MISSING_DISCIPLINE_TEXT).length - 1).toBe(2);
   });
 });
 

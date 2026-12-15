@@ -13,7 +13,7 @@ import { system_prompt, marketPromptRules, marketAccountingNote, ACCOUNTING_CONV
 // 本文件自 2026-11-28(FR5×DP8)起也不再 import gates.ts —— 日期由编排层递入。
 import type { Market } from './market.ts';
 import { invokeWithRetry, streamWithRetry, type StreamableLlm } from './retry.ts';
-import { invokeWithTools, type ToolLike } from './toolLoop.ts';
+import { contentToText, invokeWithTools, type ToolLike } from './toolLoop.ts';
 import { EXHAUSTED_NO_ANSWER_TEXT, NO_CONCLUSION_TEXT, promptReportText } from './degradation.ts';
 import { pushReport, safeProgress, safePushDelta, safePushStatus, type ProgressUpdater } from './progress.ts';
 import { error, warn } from './log.ts';
@@ -153,7 +153,7 @@ export class AgentNode {
       content: unknown;
       tool_calls?: unknown;
     };
-    const text = typeof response.content === 'string' ? response.content : String(response.content);
+    const text = contentToText(response.content);
     if (text) safePushDelta(this.progressUpdater, nodeName, text);
     return response;
   }
@@ -169,7 +169,7 @@ export class AgentNode {
     safePushStatus(this.progressUpdater, nodeName, 'running');
     safeProgress(this.progressUpdater, startMsg);
     const response = await this.streamOrInvoke(this.llm, { query }, nodeName);
-    const rawContent = typeof response.content === 'string' ? response.content : String(response.content);
+    const rawContent = contentToText(response.content);
     // CR-20:专家路径同样需要空内容兜底——streamWithRetry 空流返回 '' 时,
     // 之前会 push 空 report 并标 done(用户看到空 Tab 但 chip 为「完成」)。
     const conclusive = rawContent.trim().length > 0;
@@ -213,12 +213,11 @@ export class AgentNode {
     // 此处再防其余路径(直调/轮内早退)的空串报告——占位文案与 toolLoop 单源。
     // roleStatus 不再无条件 'done':空结论或兜底终态 → 'degraded'(终态;chip 显式呈现
     // 异常),真实结论照旧 'done'。'retry' 只用于「还会再试」的在途复位。
-    const rawContent = typeof response.content === 'string' ? response.content : String(response.content);
+    const rawContent = contentToText(response.content);
     const conclusive = closingFallback === null && rawContent.trim().length > 0;
     // 2026-11-28(FR5×DP6):占位文案的选择归角色层 —— 工具层只给 closingFallback。
-    const content = conclusive
-      ? rawContent
-      : (closingFallback === 'tool_calls' ? EXHAUSTED_NO_ANSWER_TEXT : NO_CONCLUSION_TEXT);
+    const fallbackText = closingFallback === 'tool_calls' ? EXHAUSTED_NO_ANSWER_TEXT : NO_CONCLUSION_TEXT;
+    const content = conclusive ? rawContent : fallbackText;
     pushReport(this.progressUpdater, stateKey, content);
     safePushStatus(this.progressUpdater, nodeName, conclusive ? 'done' : 'degraded');
     return { messages, [stateKey]: content };
@@ -248,6 +247,14 @@ function target(state: StateLike): string {
  *  占位结论不当作观点透传 —— 见 toolLoop.promptReportText(§8 登记项 5)。 */
 function expertReport(state: StateLike, key: string): string {
   return promptReportText(state[key]);
+}
+
+/** 交易员/经理提示词里的“最新一轮观点”。降级占位必须经 promptReportText 转成
+ *  显式缺失声明,不得被当作真实观点喂给下一角色(R4-07);content 先经 contentToText
+ *  处理数组块/undefined(C5)。 */
+function latestOpinion(state: StateLike, key: string): string {
+  const list = state[key] as Array<{ content?: unknown }> | undefined;
+  return promptReportText(contentToText(list?.at(-1)?.content));
 }
 
 /** 无条件专家段（`omitPromptIfEmpty` 缺省/为 false 的角色）。
@@ -390,8 +397,8 @@ export class BullishTrader extends AgentNode {
     });
   }
   async bullish_revise(state: StateLike) {
-    const own = String((state['bullish_opinions'] as Array<{ content: string }>)?.at(-1)?.content ?? '');
-    const opp = String((state['bearish_opinions'] as Array<{ content: string }>)?.at(-1)?.content ?? '');
+    const own = latestOpinion(state, 'bullish_opinions');
+    const opp = latestOpinion(state, 'bearish_opinions');
     return this.completeWithTools(
       `\n        现在请检视空方交易员对你多头初稿的质疑，给出股票代码${target(state)}的修订版完整多头观点：\n        空方交易员观点: \n        ${opp}\n        \n        你的初稿多头观点: \n        ${own}\n        \n`,
       'bullish_opinions',
@@ -413,8 +420,8 @@ export class BearishTrader extends AgentNode {
     });
   }
   async bearish_revise(state: StateLike) {
-    const own = String((state['bearish_opinions'] as Array<{ content: string }>)?.at(-1)?.content ?? '');
-    const opp = String((state['bullish_opinions'] as Array<{ content: string }>)?.at(-1)?.content ?? '');
+    const own = latestOpinion(state, 'bearish_opinions');
+    const opp = latestOpinion(state, 'bullish_opinions');
     return this.completeWithTools(
       `\n        现在请检视多方交易员对你空头初稿的质疑，给出股票代码${target(state)}的修订版完整空头观点：\n        多方交易员观点: \n        ${opp}\n        \n        你的初稿空头观点: \n        ${own}\n        \n`,
       'bearish_opinions',
@@ -429,9 +436,8 @@ export class InvestmentManager extends AgentNode {
     super(llm, config, progressUpdater, tools, investment_manager_message, market);
   }
   async investment_manager(state: StateLike) {
-    const opinions = state['bullish_opinions'] as Array<{ content: string }> | undefined;
-    const bullish = String(opinions?.at(-1)?.content ?? '');
-    const bearish = String((state['bearish_opinions'] as Array<{ content: string }> | undefined)?.at(-1)?.content ?? '');
+    const bullish = latestOpinion(state, 'bullish_opinions');
+    const bearish = latestOpinion(state, 'bearish_opinions');
     const info = this.infoSection(state);
     return this.completeWithTools(
       `\n        现在请基于以下信息，给出你对股票代码${target(state)}的最终投资建议：\n        ${expertReportsBlock(state)}\n        \n${info}\n        多头观点: \n        ${bullish}\n        \n        空头观点: \n        ${bearish}\n        \n`,

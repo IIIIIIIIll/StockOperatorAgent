@@ -28,6 +28,22 @@ describe('llm factory (AC1)', () => {
     expect(() => readLlmEnv({ ...FULL, LLM_BASE_URL: 'localhost:8080' })).toThrow('必须以 http:// 或 https:// 开头');
   });
 
+  it('base_url 先净化再校验:NUL/控制字符前缀不再误拒(C8)', () => {
+    const cfg = readLlmEnv({ ...FULL, LLM_BASE_URL: '\u0000https://api.example.com/v1\u007F' });
+    expect(cfg.baseUrl).toBe('https://api.example.com/v1');
+  });
+
+  it('三键统一净化;仅控制字符的值视为缺失(C8)', () => {
+    const cfg = readLlmEnv({
+      LLM_API_KEY: '\u0000 k \t',
+      LLM_MODEL: ' m\u007F ',
+      LLM_BASE_URL: ' https://api.example.com/v1\u0000 ',
+    });
+    expect(cfg).toEqual({ apiKey: 'k', model: 'm', baseUrl: 'https://api.example.com/v1' });
+    expect(() => readLlmEnv({ ...FULL, LLM_API_KEY: '\u0000' })).toThrow('LLM_API_KEY');
+    expect(() => readLlmEnv({ ...FULL, LLM_BASE_URL: '\u0000' })).toThrow('LLM_BASE_URL');
+  });
+
   it('reasoning effort optional', () => {
     expect(readLlmEnv({ ...FULL, LLM_REASONING_EFFORT: 'high' }).reasoningEffort).toBe('high');
     expect(readLlmEnv(FULL).reasoningEffort).toBeUndefined();
