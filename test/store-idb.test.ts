@@ -39,6 +39,87 @@ function flakyFactory(): IdbFactoryLike {
   };
 }
 
+/** R4-27:首次 open 只触 onblocked(永不 success),之后走真实 factory。 */
+function blockedOnceFactory(): IdbFactoryLike {
+  const real = makeIdbFactory();
+  let blocked = true;
+  return {
+    open(name, version) {
+      if (!blocked) return real.open(name, version);
+      blocked = false;
+      const req = {
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+        error: null,
+        result: undefined,
+      } as unknown as IdbOpenRequestLike & { onblocked: ((ev: unknown) => void) | null };
+      queueMicrotask(() => req.onblocked?.(null));
+      return req;
+    },
+  };
+}
+
+/** L4-3:首次 readwrite 事务 abort(不写入真实 DB),之后事务委派真实 IDB。
+ *  用于验证 delta 写失败后,后续成功写能把内存中所有 bar 全量补落盘。 */
+function failFirstWriteFactory(): IdbFactoryLike {
+  const real = makeIdbFactory();
+  let failedWrite = false;
+  const failingTx = (): IdbTransactionLike => {
+    const doneReq = <T,>(result: T): IdbRequestLike<T> => {
+      const req: IdbRequestLike<T> = { onsuccess: null, onerror: null, result, error: null };
+      queueMicrotask(() => req.onsuccess?.(null as unknown as Event));
+      return req;
+    };
+    const stubStore: IdbObjectStoreLike = {
+      put: () => doneReq(null),
+      delete: () => doneReq(null),
+      getAll: () => doneReq<unknown[]>([]),
+    };
+    const tx: IdbTransactionLike = {
+      objectStore: () => stubStore,
+      oncomplete: null,
+      onerror: null,
+      onabort: null,
+      error: null,
+    };
+    setTimeout(() => tx.onerror?.(null as unknown as Event), 0);
+    return tx;
+  };
+  return {
+    open(name, version) {
+      const realReq = real.open(name, version);
+      let wrappedDb: IdbDatabaseLike | null = null;
+      const wrapDb = (db: IdbDatabaseLike): IdbDatabaseLike => {
+        if (wrappedDb) return wrappedDb;
+        wrappedDb = {
+          objectStoreNames: db.objectStoreNames,
+          createObjectStore: (n, o) => db.createObjectStore(n, o),
+          close: () => db.close(),
+          transaction(names, mode) {
+            if (mode === 'readwrite' && !failedWrite) {
+              failedWrite = true;
+              return failingTx();
+            }
+            return db.transaction(names, mode);
+          },
+        };
+        return wrappedDb;
+      };
+      return new Proxy(realReq, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop) as unknown;
+          return prop === 'result' ? wrapDb(value as IdbDatabaseLike) : value;
+        },
+        set(target, prop, value) {
+          return Reflect.set(target, prop, value);
+        },
+      });
+    },
+  };
+}
+
 describe('IdbStore 内存镜像语义(对齐 InMemoryStore/Store)', () => {
   it('F04 ready 打开失败清 memo:首次 reject → 重试成功,写入照常落盘', async () => {
     const s = newStore(flakyFactory());
@@ -60,6 +141,97 @@ describe('IdbStore 内存镜像语义(对齐 InMemoryStore/Store)', () => {
     expect(s.addDatas('T', bars(['2026-01-02', '2026-01-03']))).toBe(1); // 部分新增
     expect(s.getDatas('T')).toHaveLength(3);
     expect(s.getStock('T')?.lastDataUpdate).toBe('2026-01-03');
+  });
+
+  it('L4-3 addDatas 事务失败后,后续成功写全量补落盘(重载后不丢)', async () => {
+    const factory = failFirstWriteFactory();
+    const a = newStore(factory);
+    await a.ready();
+    a.addDatas('T', bars(['2026-01-01', '2026-01-02']));
+    await a.flush();
+    expect(a.getLastPersistError()).not.toBeNull(); // op1 readwrite 事务失败
+    a.addDatas('T', bars(['2026-01-03']));
+    await a.flush();
+    expect(a.getLastPersistError()).toBeNull(); // op2 成功写清掉该 ticker 记账
+
+    const b = newStore(factory);
+    await b.ready();
+    // 关键断言落在磁盘重载(旧 delta-only 实现下 B 只能看到 2026-01-03)
+    expect(b.getDatas('T').map((x) => x.date)).toEqual(['2026-01-01', '2026-01-02', '2026-01-03']);
+  });
+
+  it('L4-4 hydrate 后 bars 不带多余的 ticker 主键键', async () => {
+    const factory = makeIdbFactory();
+    const a = newStore(factory);
+    await a.ready();
+    const input = bars(['2026-01-01']);
+    a.addDatas('T', input);
+    await a.flush();
+
+    const b = newStore(factory);
+    await b.ready();
+    expect(b.getDatas('T')).toEqual(input);
+    expect('ticker' in b.getDatas('T')[0]).toBe(false);
+  });
+
+  it('R4-27 openBlocked 时 ready 拒绝(不永久挂起),重试成功', async () => {
+    const s = newStore(blockedOnceFactory());
+    await expect(s.ready()).rejects.toThrow(/blocked/i);
+    await s.ready(); // 拒绝不入 memo,重试走第二次 open
+    s.addDatas('T', bars(['2026-01-01']));
+    await s.flush();
+    expect(s.getDatas('T').map((x) => x.date)).toEqual(['2026-01-01']);
+  });
+
+  it('R4-27 打开成功后注册 onversionchange:其他标签页升级时关闭旧连接', async () => {
+    let closeCalls = 0;
+    const stubStore = (): IdbObjectStoreLike => ({
+      put: () => ({ onsuccess: null, onerror: null, result: null, error: null }),
+      delete: () => ({ onsuccess: null, onerror: null, result: null, error: null }),
+      getAll: () => {
+        const req: IdbRequestLike<unknown[]> = { onsuccess: null, onerror: null, result: [], error: null };
+        queueMicrotask(() => req.onsuccess?.(null as unknown as Event));
+        return req;
+      },
+    });
+    const stubTx = (): IdbTransactionLike => {
+      const tx: IdbTransactionLike = {
+        objectStore: () => stubStore(),
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        error: null,
+      };
+      setTimeout(() => tx.oncomplete?.(null as unknown as Event), 0);
+      return tx;
+    };
+    const stubDb = {
+      objectStoreNames: { contains: () => false },
+      createObjectStore: () => stubStore(),
+      transaction: () => stubTx(),
+      close: () => {
+        closeCalls += 1;
+      },
+      onversionchange: null as ((ev: unknown) => void) | null,
+    } as IdbDatabaseLike & { onversionchange: ((ev: unknown) => void) | null };
+    const factory: IdbFactoryLike = {
+      open() {
+        const req: IdbOpenRequestLike = {
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          result: stubDb,
+          error: null,
+        };
+        queueMicrotask(() => req.onsuccess?.(null as unknown as Event));
+        return req;
+      },
+    };
+    const s = new IdbStore(factory, 'soa-versionchange-test');
+    await s.ready();
+    expect(typeof stubDb.onversionchange).toBe('function');
+    stubDb.onversionchange?.(null);
+    expect(closeCalls).toBe(1);
   });
 
   it('replaceDatas:空输入早退不清库;非空全量替换(旧行不残留)', async () => {
@@ -223,8 +395,8 @@ describe('IdbStore 写穿透队列(决策 C:失败仅记录不阻断后续写)',
     await s.flush();
     // 内存镜像不受落盘失败影响(同步语义,与 InMemoryStore 一致)
     expect(s.getDatas('T').map((x) => x.date)).toEqual(['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']);
-    // op1 失败后 op2 仍执行了写入(2+2 次 put)——队列未被阻断
-    expect(puts).toHaveLength(4);
+    // op1 失败后 op2 仍执行(每次按内存全量重写:op1 4 条 + op2 4 条)
+    expect(puts).toHaveLength(8);
   });
 });
 

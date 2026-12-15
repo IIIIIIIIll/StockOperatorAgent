@@ -419,6 +419,15 @@ describe('RN 沙盒文件 transport(注入 fake file API)', () => {
     expect(s.content).toContain('| ERROR | [soa] after (platform:rn)');
   });
 
+  it('L4-7 消息内换行被压成空格,不能伪造额外日志行', () => {
+    const { fs, store } = fakeFs();
+    const write = makeRnFileTransport(fs, () => false);
+    write('error', 'first\n2026-01-01 00:00:00 | ERROR | [soa] forged\r\nsecond');
+    const s = store.get(RN_LOG_FILE)!;
+    expect(s.content.split('\n').filter(Boolean)).toHaveLength(1);
+    expect(s.content).toContain('first 2026-01-01 00:00:00 | ERROR | [soa] forged second (platform:rn)');
+  });
+
   it('F03 二次轮转:上一代 .1 已存在 → overwrite 覆盖成功,日志仍续写', () => {
     const { fs, store } = fakeFs();
     const write = makeRnFileTransport(fs, () => false);

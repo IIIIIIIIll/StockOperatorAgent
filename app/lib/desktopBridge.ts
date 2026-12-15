@@ -20,6 +20,8 @@ export interface StoreSnapshot {
   datas: Record<string, DailyBar[]>;
   reports: Record<string, PerformanceReport[]>;
   meta: Record<string, string>;
+  /** child 侧 FileStore hydrate 跳过的文件诊断(空 = 全部读到)。 */
+  loadError: string | null;
 }
 
 /** 桌面壳 renderer 桥面(preload contextBridge 暴露 window.__soaDesktop)。
@@ -77,6 +79,8 @@ export class DesktopStore implements StoreLike {
    *  2026-11-26（§9.1）：四个诊断面已升为 StoreLike 必选成员，调用方的可选链与
    *  `typeof` 探针全部删除 —— 再漏实现一个就是编译错误，不再是运行时静默。 */
   private readonly persistErrors = new Map<string, string>();
+  /** 快照携带的读侧失败(FileStore.getLastLoadError 透传);null = 全部读到。 */
+  private loadError: string | null = null;
 
   constructor(private readonly bridge: SoaDesktopBridge) {}
 
@@ -86,10 +90,11 @@ export class DesktopStore implements StoreLike {
     return [...this.persistErrors.values()].join('；');
   }
 
-  /** 读侧对偶（§9.1 必选成员）：桥的 storeInit 要么整份快照给出，要么 reject
-   *  （ready 可重试），不存在「部分文件跳过」形态 → 恒 null。null = 无失败记录。 */
+  /** 读侧对偶（§9.1 必选成员）：透传快照的 loadError —— child 侧就是 FileStore，
+   *  其 hydrate 会跳过损坏文件并记 readFailures；此前只传四个 Record，桌面端
+   *  损坏历史静默消失且此 getter 恒 null。null = 全部读到。 */
   getLastLoadError(): string | null {
-    return null;
+    return this.loadError;
   }
 
   /** S3-2:等待写穿队列排空 —— 调用方在读 getLastPersistError 前 await，
@@ -112,6 +117,7 @@ export class DesktopStore implements StoreLike {
 
   private async hydrate(): Promise<void> {
     const snapshot = await this.bridge.storeInit();
+    this.loadError = typeof snapshot.loadError === 'string' ? snapshot.loadError : null;
     for (const [ticker, srec] of Object.entries(snapshot.stocks)) {
       if (srec && !this.stocks.has(ticker)) this.stocks.set(ticker, { ...srec });
     }

@@ -59,7 +59,9 @@ function consoleTransport(level: LogLevel, message: string): void {
 export function formatLogLine(d: Date, level: LogLevel, message: string, platform: Platform): string {
   const p = (n: number): string => String(n).padStart(2, '0');
   const ts = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-  return `${ts} | ${level.toUpperCase()} | [soa] ${message} (platform:${platform})`;
+  // 与 app/lib/logs-server.cjs sanitizeLine 同规则:换行压成空格,防伪造行/日志注入。
+  const clean = message.replace(/[\r\n]+/g, ' ');
+  return `${ts} | ${level.toUpperCase()} | [soa] ${clean} (platform:${platform})`;
 }
 
 // ─── 上报 transport(fire-and-forget,失败静默)──────────────────────────────
@@ -106,7 +108,9 @@ export function reportEndpoint(): string {
     const origin = window?.location?.origin;
     return origin ? `${origin}/logs` : '';
   }
-  const endpoint = envValue('EXPO_PUBLIC_LOG_ENDPOINT') ?? '';
+  // 直接成员访问:babel-preset-expo 仅内联 process.env.EXPO_PUBLIC_* 直读
+  // (envValue 动态读取在 RN release 恒 undefined,契约 6 EXPO_PUBLIC 豁免)。
+  const endpoint = process.env.EXPO_PUBLIC_LOG_ENDPOINT ?? '';
   if (!endpoint) return '';
   if (!isAllowedReportEndpoint(endpoint)) {
     // 只报一次（用模块级标志），否则每条日志都会刷一行「端点被拒」

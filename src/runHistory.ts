@@ -66,9 +66,10 @@ export function decisionPreview(text: string, max = PREVIEW_MAX): string {
     .split('\n')
     .map((l) => l.trim())
     .find((l) => l.length > 0) ?? '';
-  // 行首标题/引用/列表记号(#、>、-、*)+ 行内强调符(**:反引号)——只影响观感
+  // 行首标题/引用/列表记号(#、>、列表项 -/*/+ 后跟空白)+ 行内强调符(**:反引号)。
+  // 负号数字(如 -5.2%)不是列表记号,不能被剥掉(否则预览变成正数)。
   const plain = line
-    .replace(/^[#>\-*\s]+/, '')
+    .replace(/^(?:(?:#{1,6}|>+|[-*+](?=\s))\s*)*/, '')
     .replace(/\*\*|`/g, '')
     .replace(/\s+/g, ' ')
     .trim();

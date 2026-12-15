@@ -214,6 +214,62 @@ describe('FileStore 落盘/读回(跨实例 hydrate)', () => {
     expect(s2.getMeta('missing')).toBeNull();
   });
 
+  it('L4-5 同一批 setMeta 合并为一次 _meta.json 写入(最终态完整)', async () => {
+    const base = nodeAdapter(baseDir);
+    let metaWrites = 0;
+    const counting: FileFsAdapter = {
+      ...base,
+      async writeFile(path, data) {
+        if (path.endsWith('_meta.json')) metaWrites += 1;
+        await base.writeFile(path, data);
+      },
+    };
+    const s = new FileStore(baseDir, counting);
+    await s.ready();
+    for (let i = 0; i < 7; i++) s.setMeta(`k${i}`, `v${i}`);
+    s.setMeta('k0', 'latest');
+    await s.flush();
+    expect(metaWrites).toBe(1);
+    const raw = JSON.parse(await fsReadFile(join(baseDir, '_meta.json'), 'utf8')) as Record<string, string>;
+    expect(raw).toMatchObject({ k0: 'latest', k1: 'v1', k6: 'v6' });
+  });
+
+  it('L4-5 写入进行中再次 setMeta 不会被合并吞掉(补写最终值)', async () => {
+    const base = nodeAdapter(baseDir);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let metaWrites = 0;
+    const blocking: FileFsAdapter = {
+      ...base,
+      async writeFile(path, data) {
+        if (path.endsWith('_meta.json')) {
+          metaWrites += 1;
+          if (metaWrites === 1) {
+            started();
+            await gate;
+          }
+        }
+        await base.writeFile(path, data);
+      },
+    };
+    const s = new FileStore(baseDir, blocking);
+    await s.ready();
+    s.setMeta('a', '1');
+    await firstStarted;
+    s.setMeta('b', '2'); // 第一笔写已进入 await,但尚未完成
+    release();
+    await s.flush();
+    expect(metaWrites).toBe(2);
+    const raw = JSON.parse(await fsReadFile(join(baseDir, '_meta.json'), 'utf8')) as Record<string, string>;
+    expect(raw).toEqual({ a: '1', b: '2' });
+  });
+
   // F1(评审 2026-11-08 ):ticker META 与 meta KV 曾共用 '<name>.json' 命名空间。
   // 美股 ticker 强制大写,大小写不敏感卷(Windows nsis / macOS dmg)上 'META.json'
   // 与 'meta.json' 是同一个文件 → 两边互相覆盖。现 meta 固定 '_meta.json'。
@@ -284,6 +340,19 @@ describe('FileStore 写队列错误隔离(决策 C:失败仅记录不阻断后�
     const s2 = new FileStore(baseDir, nodeAdapter(baseDir));
     await s2.ready();
     expect(s2.getDatas('T').map((x) => x.date)).toEqual(['2026-01-01', '2026-01-02']);
+  });
+
+  it('R4-28 `_meta` ticker 被拒时记 persistError,内存/磁盘分叉可见', async () => {
+    await store.ready();
+    store.putStock({ ticker: '_meta', name: 'x', overview: null, overviewLastUpdate: null, lastDataUpdate: null });
+    expect(store.getStock('_meta')?.name).toBe('x'); // 内存镜像仍同步更新
+    await store.flush();
+    expect(store.getLastPersistError()).toContain('_meta'); // 旧实现只 logError,此处恒 null
+    expect(await readdir(baseDir)).not.toContain('_meta.json');
+
+    const s2 = new FileStore(baseDir, nodeAdapter(baseDir));
+    await s2.ready();
+    expect(s2.getStock('_meta')).toBeNull(); // 重启后不在盘上
   });
 
   // CR-28:写穿透失败不再只有日志 —— 诊断面暴露最近错误,下次成功写入清除。

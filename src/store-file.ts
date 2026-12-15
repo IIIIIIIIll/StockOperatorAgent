@@ -280,7 +280,9 @@ export class FileStore implements StoreLike {
     // 但 storeOps.isTicker 只拒路径分隔符 —— 若注入路径传来 '_meta' 会覆写
     // meta KV,此处硬拦并记录,不排队。
     if (fileName === META_FILE) {
-      logError(`FileStore 拒绝写入与 meta 同名的 ticker:${ticker}`);
+      const msg = `FileStore 拒绝写入与 meta 同名的 ticker:${ticker}`;
+      this.persistErrors.set(`ticker:${ticker}`, msg);
+      logError(msg);
       return;
     }
     this.enqueue(`ticker:${ticker}`, async () => {
@@ -298,10 +300,28 @@ export class FileStore implements StoreLike {
     });
   }
 
+  /** meta 单文件整写;同一批(setMeta 连续调用)合并为一次写,而不是每次重写
+   *  全文件。写入执行时读内存最新态;写完前若又有 setMeta,循环补写一次直到
+   *  版本追平(flush 等队列排空 = 最终值必已落盘)。closed 后不再排新写。 */
+  private metaVersion = 0;
+  private metaWriteScheduled = false;
+
   private enqueuePersistMeta(): void {
+    if (this.closed) return;
+    this.metaVersion += 1;
+    if (this.metaWriteScheduled) return;
+    this.metaWriteScheduled = true;
     this.enqueue('meta', async () => {
-      const { fs, baseDir } = await this.backend();
-      await fs.writeFile(joinPath(baseDir, META_FILE), JSON.stringify(Object.fromEntries(this.meta)));
+      try {
+        let writtenVersion = -1;
+        do {
+          writtenVersion = this.metaVersion;
+          const { fs, baseDir } = await this.backend();
+          await fs.writeFile(joinPath(baseDir, META_FILE), JSON.stringify(Object.fromEntries(this.meta)));
+        } while (this.metaVersion !== writtenVersion);
+      } finally {
+        this.metaWriteScheduled = false;
+      }
     });
   }
 

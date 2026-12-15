@@ -68,6 +68,13 @@ describe('decisionPreview', () => {
     expect(decisionPreview('> `持有`   观察')).toBe('持有 观察');
   });
 
+  it('L4-8 行首负号数字不被当列表记号剥掉', () => {
+    expect(decisionPreview('-5.2% 才止损')).toBe('-5.2% 才止损');
+    expect(decisionPreview('## -5.2% 才止损')).toBe('-5.2% 才止损');
+    expect(decisionPreview('- 列表项')).toBe('列表项');
+    expect(decisionPreview('* 列表项')).toBe('列表项');
+  });
+
   it('超长截断并加省略号', () => {
     const long = 'A'.repeat(120);
     const out = decisionPreview(long, 10);

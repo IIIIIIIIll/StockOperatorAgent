@@ -20,7 +20,7 @@ import type { DailyBar, PerformanceReport, StockRecord } from '../src/store.ts';
 /** storeOp 立即 resolve(autoResolve)或挂起等 settleNext(队列时序断言)。 */
 class FakeBridge implements SoaDesktopBridge {
   readonly isDesktop: true = true;
-  snapshot: StoreSnapshot = { stocks: {}, datas: {}, reports: {}, meta: {} };
+  snapshot: StoreSnapshot = { stocks: {}, datas: {}, reports: {}, meta: {}, loadError: null };
   ops: Array<{ op: string; args: unknown[] }> = [];
   storeInitCalls = 0;
   settingsValue: string | null = null;
@@ -115,6 +115,7 @@ describe('DesktopStore 镜像(ready 快照 hydrate)', () => {
       datas: { '600036': [bar('2026-08-13'), bar('2026-08-14')] },
       reports: { '600036': [report('20260815')] },
       meta: { k1: 'v1' },
+      loadError: null,
     };
     const store = new DesktopStore(bridge);
     await store.ready();
@@ -132,6 +133,21 @@ describe('DesktopStore 镜像(ready 快照 hydrate)', () => {
     expect(bridge.storeInitCalls).toBe(1);
   });
 
+  it('R4-10 透传快照 loadError(getLastLoadError 不再恒 null)', async () => {
+    const bridge = new FakeBridge();
+    bridge.snapshot = {
+      stocks: {},
+      datas: {},
+      reports: {},
+      meta: {},
+      loadError: 'BROKEN.json(Unexpected end of JSON input)',
+    };
+    const store = new DesktopStore(bridge);
+    expect(store.getLastLoadError()).toBeNull(); // ready 前无快照诊断
+    await store.ready();
+    expect(store.getLastLoadError()).toBe('BROKEN.json(Unexpected end of JSON input)');
+  });
+
   it('读方法返回副本(改返回值不影响镜像)', async () => {
     const bridge = new FakeBridge();
     bridge.snapshot = {
@@ -139,6 +155,7 @@ describe('DesktopStore 镜像(ready 快照 hydrate)', () => {
       datas: { '600036': [bar('2026-08-13')] },
       reports: { '600036': [report('20260815')] },
       meta: {},
+      loadError: null,
     };
     const store = new DesktopStore(bridge);
     await store.ready();
@@ -251,6 +268,7 @@ describe('DesktopStore 镜像语义(与 FileStore 逐项核对)', () => {
       datas: { '600036': [bar('2026-08-13'), bar('2026-08-14')] },
       reports: {},
       meta: {},
+      loadError: null,
     };
     const store = new DesktopStore(bridge);
     await store.ready();
@@ -275,6 +293,7 @@ describe('DesktopStore 镜像语义(与 FileStore 逐项核对)', () => {
       datas: {},
       reports: { '600036': [report('20260815')] },
       meta: {},
+      loadError: null,
     };
     const store = new DesktopStore(bridge);
     await store.ready();
@@ -310,6 +329,7 @@ describe('DesktopStore 镜像语义(与 FileStore 逐项核对)', () => {
       datas: { '600036': [bar('2026-08-13'), bar('2026-08-14')] },
       reports: {},
       meta: {},
+      loadError: null,
     };
     const store = new DesktopStore(bridge);
     await store.ready();

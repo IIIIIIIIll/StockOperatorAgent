@@ -26,8 +26,9 @@
 //                  | {type:'shutdown'}
 //   {type:'op'} args pass checkStoreOpArgs (src/storeOps.ts) before dispatch
 //   — malformed or path-separator-bearing args never reach the store.
-// Snapshot = {stocks, datas, reports, meta} four Records, JSON-safe
-// (listStocks/listMetaKeys enumeration + existing getters serialized).
+// Snapshot = {stocks, datas, reports, meta, loadError} (four Records, JSON-safe,
+// enumerated via listStocks/listMetaKeys + existing getters; loadError carries
+// FileStore.getLastLoadError so corrupt/skipped files are not silently lost).
 //
 // Usage: spawned by desktop/main.mjs; not meant to run standalone.
 
@@ -117,7 +118,7 @@ function buildSnapshot() {
   }
   const meta = {};
   for (const key of store.listMetaKeys()) meta[key] = store.getMeta(key);
-  return { stocks, datas, reports, meta };
+  return { stocks, datas, reports, meta, loadError: store.getLastLoadError() };
 }
 
 // nodeSettingsFileSystem semantics — mirrors settingsStore.ts save():

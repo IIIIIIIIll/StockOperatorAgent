@@ -63,21 +63,58 @@ const STORES: Array<[string, string | string[]]> = [
   ['meta', 'key'],
 ];
 
+type IdbOpenRequestWithBlocked = IdbOpenRequestLike & {
+  onblocked?: ((ev: unknown) => void) | null;
+};
+type IdbDatabaseWithVersionChange = IdbDatabaseLike & {
+  onversionchange?: ((ev: unknown) => void) | null;
+};
+
 function openDb(factory: IdbFactoryLike | undefined, dbName: string): Promise<IdbDatabaseLike> {
   return new Promise<IdbDatabaseLike>((resolve, reject) => {
     if (!factory) {
       reject(new Error('IndexedDB 不可用:web 外无 indexedDB 全局(测试需注入 fake-indexeddb factory)'));
       return;
     }
-    const req = factory.open(dbName, DB_VERSION);
+    const req = factory.open(dbName, DB_VERSION) as IdbOpenRequestWithBlocked;
+    let settled = false;
     req.onupgradeneeded = () => {
       const db = req.result;
       for (const [name, keyPath] of STORES) {
         if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+    req.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('IndexedDB open blocked:升级被其他标签页阻塞(请关闭其他窗口后重试)'));
+    };
+    req.onsuccess = () => {
+      const db = req.result as IdbDatabaseWithVersionChange;
+      if (settled) {
+        // blocked 已拒绝(ready 会清 memo 重试)—— 迟到的连接立即关闭,避免泄漏。
+        try {
+          db.close();
+        } catch {
+          /* 关闭失败不阻断重试 */
+        }
+        return;
+      }
+      settled = true;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          /* 旧连接关闭失败不阻断其他标签页升级 */
+        }
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(req.error ?? new Error('IndexedDB open failed'));
+    };
   });
 }
 
@@ -152,9 +189,12 @@ export class IdbStore implements StoreLike {
     const barRows = (await getAllRows(db, 'daily_bars')) as Array<DailyBar & { ticker: string }>;
     const barsByTicker = new Map<string, DailyBar[]>();
     for (const b of barRows) {
-      const list = barsByTicker.get(b.ticker) ?? [];
-      list.push(b);
-      barsByTicker.set(b.ticker, list);
+      // 行内 ticker 只是主键组成;内存镜像的 bar 不得带这个多余键(同会话新写入的
+      // bar 没有它,hydrate 后留在 getDatas 里会让 toEqual/JSON 比对只在重载后炸)。
+      const { ticker, ...bar } = b;
+      const list = barsByTicker.get(ticker) ?? [];
+      list.push(bar);
+      barsByTicker.set(ticker, list);
     }
     for (const [ticker, list] of barsByTicker) {
       const diskBars = [...list].sort((a, b) => a.date.localeCompare(b.date));
@@ -229,12 +269,15 @@ export class IdbStore implements StoreLike {
       });
   }
 
-  private enqueuePersistBars(ticker: string, fresh: DailyBar[], updatedStock?: StockRecord): void {
+  private enqueuePersistBars(ticker: string, updatedStock?: StockRecord): void {
     this.enqueue(`ticker:${ticker}`, async () => {
       const db = await this.open();
       const tx = db.transaction(['daily_bars', 'stocks'], 'readwrite');
       const barsStore = tx.objectStore('daily_bars');
-      for (const b of fresh) barsStore.put({ ...b, ticker });
+      // 按执行时的内存全量重写(put 幂等):若此前一次 addDatas 的 delta 事务
+      // 失败,那批 bar 已在内存但未落盘;只发 delta 会让它们永久缺失(没有后续
+      // 写入会重发)。全量重写对齐 FileStore 整文件重写,下次成功写即自愈。
+      for (const b of this.bars.get(ticker) ?? []) barsStore.put({ ...b, ticker });
       if (updatedStock) tx.objectStore('stocks').put({ ...updatedStock });
       await txDone(tx);
     });
@@ -327,7 +370,7 @@ export class IdbStore implements StoreLike {
     if (!bars.length) return 0;
     const { fresh, updatedStock } = this.mergeBars(ticker, bars);
     if (!fresh.length) return 0;
-    this.enqueuePersistBars(ticker, fresh, updatedStock);
+    this.enqueuePersistBars(ticker, updatedStock);
     return fresh.length;
   }
 
