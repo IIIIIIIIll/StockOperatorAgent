@@ -18,6 +18,7 @@
 import { warn } from '../log.ts';
 import { envValue } from '../env.ts';
 import { marketInfo, type Market } from '../market.ts';
+import { fetchWithTimeout, readBodyWithTimeout } from '../yahoo/yahooClient.ts';
 
 const EM_KLINE = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 /** 拉多少根（1 根/交易日）。1200 ≈ 5 年：成交额只用于展示/概览末根，
@@ -91,27 +92,29 @@ export async function fetchAmountByDate(
       `${EM_KLINE}?secid=${encodeURIComponent(secid)}` +
       `&fields1=f1,f2,f3&fields2=${encodeURIComponent(fields2)}` +
       `&klt=101&fqt=1&end=20500101&lmt=${Number.isFinite(lmt) && lmt > 0 ? Math.floor(lmt) : DEFAULT_LMT}`;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const resp = await Promise.race([
-        fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`东财超时(${EM_TIMEOUT_MS / 1000}s)`)), EM_TIMEOUT_MS);
-        }),
-      ]);
+      const resp = await fetchWithTimeout(
+        fetch,
+        url,
+        { headers: { 'User-Agent': 'Mozilla/5.0' } },
+        EM_TIMEOUT_MS,
+        `东财 kline ${secid}`,
+      );
       if (!resp.ok) {
         warn(`东财 kline ${secid} HTTP ${resp.status},尝试下一候选`);
         continue;
       }
-      const amounts = parseEmKlineAmounts(await resp.json());
+      const json = await readBodyWithTimeout(
+        () => resp.json(),
+        EM_TIMEOUT_MS,
+        `东财 kline ${secid}`,
+      );
+      const amounts = parseEmKlineAmounts(json);
       if (amounts.size > 0) return amounts;
       // data:null（东财无此符号）→ 下一个候选
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      warn(`东财 kline ${secid} 失败(${detail}),成交额保留近似值`);
-      return new Map();
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
+      warn(`东财 kline ${secid} 失败(${detail}),尝试下一候选`);
     }
   }
   warn(`${marketInfo(market).label} ${ticker} 东财无成交额数据,保留近似值(volume×价格)`);

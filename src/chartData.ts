@@ -54,9 +54,9 @@ export const FINANCIAL_COLORS = {
 } as const;
 
 /** 财务跨期折线数据:净利润/每股收益取 performance_reports 跨期;
- *  第三条线优先销售毛利率(F10 盈利能力节;performance_reports 恒 NaN——
- *  reports.ts composeReports 对齐 Python reports.py「F10 无 → NaN」;真实值
- *  在 F10 盈利能力节,审计 py-ui P14);毛利率全 N/A 时回退净资产收益率
+ *  第三条线优先销售毛利率(F10 盈利能力节 + reports[].fields.sales_gross_margin
+ *  回退:cn reports 恒 NaN 靠 F10;hk/us Yahoo 季度报表已算 sales_gross_margin,
+ *  东财 F10 只补缺,不覆盖已有有效值);毛利率全 N/A 时回退净资产收益率
  *  (reports[].fields.net_worth_return_rate,如银行股 reports 毛利率恒 NaN 但 ROE 有值)。
  *  N/A 期跳过;某指标全 N/A → 该线省略;两源全空 → 第三条线省略;全空 → []。
  *  time 升序(报告期稀疏季度轴,与日K 共享 time scale 会拉平——独立成图)。
@@ -86,12 +86,19 @@ export function financialTrendSeries(
   netProfit.sort((a, b) => a.time.localeCompare(b.time));
   eps.sort((a, b) => a.time.localeCompare(b.time));
 
-  const grossMargin: FinancialPoint[] = [];
+  // 同一报告期两源都有值时 F10 盈利能力节优先;按 time 去重后升序(说明见函数头)
+  const grossMarginByTime = new Map<string, number>();
+  for (const r of reports) {
+    const v = r.fields.sales_gross_margin;
+    if (typeof v === 'number' && Number.isFinite(v)) grossMarginByTime.set(fmtDate(r.report_date), v);
+  }
   for (const rec of profit) {
     if (rec.metric !== '销售毛利率' || Number.isNaN(rec.value_num)) continue;
-    grossMargin.push({ time: rec.period, value: rec.value_num });
+    grossMarginByTime.set(rec.period, rec.value_num);
   }
-  grossMargin.sort((a, b) => a.time.localeCompare(b.time)); // F10 表列序新→旧,图表需升序
+  const grossMargin: FinancialPoint[] = [...grossMarginByTime.entries()]
+    .map(([time, value]) => ({ time, value }))
+    .sort((a, b) => a.time.localeCompare(b.time)); // F10 表列序新→旧,图表需升序
 
   // 毛利率全 N/A 回退源:净资产收益率(银行等 reports 恒 NaN 毛利率但 ROE 有值)
   const netWorthReturn: FinancialPoint[] = [];
@@ -110,14 +117,21 @@ export function financialTrendSeries(
   return series;
 }
 
-/** 业绩卡片:报告期('YYYYMMDD')对应销售毛利率(%)。数据源 F10 盈利能力节
- *  (performance_reports 恒 NaN,见 financialTrendSeries 注释);缺失 → NaN。 */
-export function salesGrossMargin(profit: F10Record[], reportDate: string): number {
+/** 业绩卡片:报告期('YYYYMMDD')对应销售毛利率(%)。F10 盈利能力节优先;
+ *  无 F10 记录时回退 reports[].fields.sales_gross_margin(hk/us Yahoo 季度报表
+ *  自带,见 financialTrendSeries 注释);缺失 → NaN。 */
+export function salesGrossMargin(
+  profit: F10Record[],
+  reportDate: string,
+  reportFields?: Record<string, unknown>,
+): number {
   const period = fmtDate(reportDate);
   for (const rec of profit) {
     if (rec.metric === '销售毛利率' && rec.period === period && !Number.isNaN(rec.value_num)) {
       return rec.value_num;
     }
   }
+  const fallback = reportFields?.['sales_gross_margin'];
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback;
   return NaN;
 }

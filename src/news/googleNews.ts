@@ -9,7 +9,7 @@
 // 纯 TS + fetch-only(无 node:/DOM 依赖,浏览器/RN/Node 三端同一实现;web 端
 // CORS 走同源 /news-feed 代理,见 makeProxyNewsFetch)。解析用正则而非 DOM:
 // RN(Hermes)无 DOMParser,RSS 结构又足够规整(仅 <item> 展开)。
-import { fetchWithTimeout } from '../yahoo/yahooClient.ts';
+import { fetchWithTimeout, readBodyWithTimeout } from '../yahoo/yahooClient.ts';
 import { marketInfo, type Market } from '../market.ts';
 import { decodeEntities } from '../webSearch.ts';
 
@@ -124,7 +124,8 @@ export async function fetchGoogleNews(
   const limit = opts?.limit ?? NEWS_LIMIT;
   // 先按放宽的条数解析（时效过滤会丢掉老文章），过滤后再截到 limit ——
   // 否则 limit 先砍会把「8 条里 3 条过期」变成只剩 5 条
-  const parsed = parseGoogleNewsRss(await resp.text(), Math.max(limit * 4, 20));
+  const xml = await readBodyWithTimeout(() => resp.text(), NEWS_TIMEOUT_MS, 'Google News');
+  const parsed = parseGoogleNewsRss(xml, Math.max(limit * 4, 20));
   return filterRecentNews(parsed).slice(0, limit);
 }
 
@@ -177,7 +178,11 @@ export function makeProxyNewsFetch(
       'Google News 代理',
     );
     if (!resp.ok) throw new Error(`news-feed 代理 HTTP ${resp.status}`);
-    const body = (await resp.json()) as { items?: NewsItem[] };
+    const body = (await readBodyWithTimeout(
+      () => resp.json(),
+      NEWS_TIMEOUT_MS,
+      'Google News 代理',
+    )) as { items?: NewsItem[] };
     return body.items ?? [];
   };
 }

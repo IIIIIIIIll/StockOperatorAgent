@@ -1,7 +1,7 @@
 // 东财 kline 客户端单测 —— 只验纯函数(secid 映射 / 解析 / 合并)，网络路径
 // 由 tools/probe.mts 与 E2E 覆盖(免 mock 框架，house style)。
-import { describe, expect, it } from 'vitest';
-import { mergeAmounts, parseEmKlineAmounts, secidCandidates } from '../src/eastmoney/klineClient.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchAmountByDate, mergeAmounts, parseEmKlineAmounts, secidCandidates } from '../src/eastmoney/klineClient.ts';
 
 describe('secidCandidates(东财市场号映射)', () => {
   it('港股 → 116 + 5 位补零(0700.HK → 116.00700)', () => {
@@ -102,5 +102,98 @@ describe('mergeAmounts(按日合并)', () => {
     const bars = [{ date: '2026-11-18', close: 1, amount: null }];
     mergeAmounts(bars, amounts);
     expect(bars[0]!.amount).toBeNull();
+  });
+});
+
+
+const KLINE_OK = JSON.stringify({
+  data: { klines: ['2026-11-18,1,2,3,0.5,100,12076857600'] },
+});
+
+function urlOf(input: string | URL | Request): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+}
+
+describe('fetchAmountByDate 网络路径（D3/D4/R4-09）', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('D4 第一候选失败 → 继续尝试下一候选（不提前 return 空 Map）', async () => {
+    const calls: string[] = [];
+    const fn = (async (url: string | URL | Request) => {
+      const u = urlOf(url);
+      calls.push(u);
+      if (u.includes('secid=105.AAPL')) throw new Error('ECONNRESET');
+      return new Response(KLINE_OK, { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fn);
+    const amounts = await fetchAmountByDate('us', 'AAPL');
+    expect(amounts.get('2026-11-18')).toBe(12076857600);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('secid=105.AAPL');
+    expect(calls[1]).toContain('secid=106.AAPL');
+  });
+
+  it('D3 请求腿挂起 8s → abort 请求并继续下一候选（不再永久悬挂）', async () => {
+    vi.useFakeTimers();
+    const calls: Array<{ url: string; signal: AbortSignal | null | undefined }> = [];
+    const fn = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = urlOf(url);
+      calls.push({ url: u, signal: init?.signal });
+      if (calls.length === 1) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return new Response(KLINE_OK, { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fn);
+    const p = fetchAmountByDate('us', 'AAPL');
+    const assertion = expect(p).resolves.toEqual(new Map([['2026-11-18', 12076857600]]));
+    await vi.advanceTimersByTimeAsync(8_000);
+    await assertion;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toContain('secid=105.AAPL');
+    expect(calls[1]!.url).toContain('secid=106.AAPL');
+    expect(calls[0]!.signal?.aborted).toBe(true);
+  });
+
+  it('R4-09 响应体挂起 → 8s body 超时并继续下一候选', async () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    const fn = (async (url: string | URL | Request) => {
+      const u = urlOf(url);
+      calls.push(u);
+      if (calls.length === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise<unknown>(() => {}),
+        } as unknown as Response;
+      }
+      return new Response(KLINE_OK, { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fn);
+    const p = fetchAmountByDate('us', 'AAPL');
+    const assertion = expect(p).resolves.toEqual(new Map([['2026-11-18', 12076857600]]));
+    await vi.advanceTimersByTimeAsync(8_000);
+    await assertion;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('secid=105.AAPL');
+    expect(calls[1]).toContain('secid=106.AAPL');
+  });
+
+  it('全部候选失败 → 尝试完 105/106/107 后降级为空 Map（不抛）', async () => {
+    const calls: string[] = [];
+    const fn = (async (url: string | URL | Request) => {
+      calls.push(urlOf(url));
+      throw new Error('network down');
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fn);
+    const amounts = await fetchAmountByDate('us', 'AAPL');
+    expect(amounts.size).toBe(0);
+    expect(calls).toHaveLength(3);
   });
 });

@@ -31,6 +31,7 @@ import {
 } from '../periods.ts';
 import { warn } from '../log.ts';
 import type { Market } from '../market.ts';
+import { fetchWithTimeout, readBodyWithTimeout } from '../yahoo/yahooClient.ts';
 
 const EM_DATA = 'https://datacenter.eastmoney.com/securities/api/data/v1/get';
 const EM_TIMEOUT_MS = 8000;
@@ -141,25 +142,28 @@ export async function fetchEmPeriods(market: Market, ticker: string): Promise<Em
     `${EM_DATA}?reportName=${reportName}&columns=ALL` +
     `&filter=${encodeURIComponent(`(SECURITY_CODE="${code}")`)}` +
     `&pageNumber=1&pageSize=${PAGE_SIZE}&sortTypes=-1&sortColumns=REPORT_DATE&source=F10&client=PC`;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const resp = await Promise.race([
-      fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`东财 F10 超时(${EM_TIMEOUT_MS / 1000}s)`)), EM_TIMEOUT_MS);
-      }),
-    ]);
+    const resp = await fetchWithTimeout(
+      fetch,
+      url,
+      { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      EM_TIMEOUT_MS,
+      `东财 F10 ${code}`,
+    );
     if (!resp.ok) {
       warn(`东财 F10 ${code} HTTP ${resp.status},财务列保留 Yahoo 原值`);
       return [];
     }
-    return parseEmF10(await resp.json(), market);
+    const json = await readBodyWithTimeout(
+      () => resp.json(),
+      EM_TIMEOUT_MS,
+      `东财 F10 ${code}`,
+    );
+    return parseEmF10(json, market);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     warn(`东财 F10 ${code} 失败(${detail}),财务列保留 Yahoo 原值`);
     return [];
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }
 

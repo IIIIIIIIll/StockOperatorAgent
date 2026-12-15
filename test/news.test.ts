@@ -1,6 +1,6 @@
 // Google News RSS 模块单测（fake fetch 注入，house style 无 mock 框架——
 // 对齐 web-search.test.ts / yahoo.test.ts 的 handler 路由模式）。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   NEWS_LIMIT,
   NEWS_MAX_AGE_MONTHS,
@@ -128,6 +128,29 @@ describe('fetchGoogleNews', () => {
       }),
     ).rejects.toThrow('Google News HTTP 503');
   });
+
+  it('R4-09 响应体卡住仍受 20s 超时约束（响应头到齐后 body 不无限等待）', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = {
+        ok: true,
+        status: 200,
+        text: () => new Promise<string>(() => {}),
+      } as unknown as Response;
+      const p = fetchGoogleNews('"0700.HK"', 'hk', {
+        fetchImpl: (async () => stalled) as unknown as typeof fetch,
+      });
+      const assertion = expect(p).rejects.toMatchObject({
+        name: 'YahooApiError',
+        code: 'timeout',
+        message: 'Google News 响应体读取超时(20s)',
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('newsIntelText', () => {
@@ -159,5 +182,27 @@ describe('makeProxyNewsFetch（web 同源代理）', () => {
 
     const bad = (async () => new Response('', { status: 502 })) as unknown as typeof fetch;
     await expect(makeProxyNewsFetch('https://app.example', bad)('q', 'us')).rejects.toThrow('HTTP 502');
+  });
+
+  it('R4-09 代理响应体卡住 → 20s body 超时（json() 受计时约束）', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = {
+        ok: true,
+        status: 200,
+        json: () => new Promise<unknown>(() => {}),
+      } as unknown as Response;
+      const fetchImpl = (async () => stalled) as unknown as typeof fetch;
+      const p = makeProxyNewsFetch('https://app.example', fetchImpl)('q', 'hk');
+      const assertion = expect(p).rejects.toMatchObject({
+        name: 'YahooApiError',
+        code: 'timeout',
+        message: 'Google News 代理 响应体读取超时(20s)',
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

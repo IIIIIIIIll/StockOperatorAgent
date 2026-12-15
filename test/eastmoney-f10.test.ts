@@ -1,11 +1,12 @@
 // 东财 F10 客户端单测 —— 口径判据（期次天数）与「只补 NaN、宁缺勿错」的合并规则
 // 是这一层的全部风险点，重点钉住：'Y'（年内累计）绝不能落进季度行。
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyPeriod,
   emSecurityCode,
   enrichReportsWithEm,
   emF10ReportName,
+  fetchEmPeriods,
   parseEmF10,
   type EmPeriod,
 } from '../src/eastmoney/f10Client.ts';
@@ -239,5 +240,54 @@ describe('enrichReportsWithEm: 财年末非月末(±7 天容差)', () => {
       { reportDate: '20260920', kind: 'FY', currency: 'USD', eps: 1, bps: NaN, roe: 1, grossMargin: 48.8, revenue: 1, netProfit: 1, cashFlowPerShare: NaN },
     ];
     expect(enrichReportsWithEm(reports, periods)[0]!.fields.sales_gross_margin).toBeNull();
+  });
+});
+
+
+describe('fetchEmPeriods 网络路径（R4-09 响应体超时 + 成功解析）', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('响应体挂起 → 8s body 超时后降级为空数组（不永久悬挂）', async () => {
+    vi.useFakeTimers();
+    const stalled = {
+      ok: true,
+      status: 200,
+      json: () => new Promise<unknown>(() => {}),
+    } as unknown as Response;
+    vi.stubGlobal('fetch', vi.fn(async () => stalled));
+    const p = fetchEmPeriods('hk', '0700.HK');
+    const assertion = expect(p).resolves.toEqual([]);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await assertion;
+  });
+
+  it('请求腿挂起 → 8s 超时 abort 请求后降级为空数组', async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const fn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('aborted'));
+        });
+      });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fn);
+    const p = fetchEmPeriods('hk', '0700.HK');
+    const assertion = expect(p).resolves.toEqual([]);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await assertion;
+    expect(aborted).toBe(true);
+  });
+
+  it('正常响应仍解析为 EmPeriod[]', async () => {
+    const json = { result: { data: [emRow('2026-06-30', '2026-04-01')] } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(json), { status: 200 })));
+    const out = await fetchEmPeriods('hk', '0700.HK');
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ reportDate: '20260630', kind: 'Q', eps: 6.47 });
   });
 });

@@ -19,8 +19,9 @@ describe('changePercentSeries (日K 涨跌幅列,复用 pipeline 公式)', () =>
   it('首根 NaN(无前值),其余按相邻收盘自算', () => {
     const pct = changePercentSeries(bars);
     expect(Number.isNaN(pct[0])).toBe(true);
-    expect(pct[1]).toBeCloseTo(((10.2 - 10.5) / 10.5) * 100, 6);
-    expect(pct[2]).toBeCloseTo(((10.7 - 10.2) / 10.2) * 100, 6);
+    // 手算字面量(不用源码同款公式重算,防公式因子漂移时测试跟着漂)
+    expect(pct[1]).toBeCloseTo(-2.857142857142857, 6); // (10.2-10.5)/10.5×100
+    expect(pct[2]).toBeCloseTo(4.901960784313725, 6); // (10.7-10.2)/10.2×100
   });
 
   it('空 bars → 空数组', () => {
@@ -33,7 +34,8 @@ describe('turnoverPct (日K 换手率列,复用 pipeline 公式)', () => {
   const capital = { liutongguben: 1e9 };
 
   it('量(手)×10⁴/流通股本(股) = 换手率%', () => {
-    expect(turnoverPct(bar, capital)).toBeCloseTo((1_000_000 * 10_000) / 1e9, 6);
+    // 手算:1,000,000 手 × 10,000 股/手 ÷ 1,000,000,000 股 = 10%
+    expect(turnoverPct(bar, capital)).toBeCloseTo(10, 6);
   });
 
   it('缺股本 → NaN(表格显示 N/A,与 Python 一致)', () => {
@@ -117,6 +119,35 @@ describe('financialTrendSeries (财务跨期折线)', () => {
     ]);
   });
 
+  it('A3 hk/us reports[].fields.sales_gross_margin 直接成线（无 F10 时不再恒 N/A）', () => {
+    const reports = [
+      { report_date: '20260630', fields: { sales_gross_margin: 48.8 } },
+      { report_date: '20260331', fields: { sales_gross_margin: 47.2 } },
+    ];
+    const out = financialTrendSeries(reports, [], 'hk');
+    expect(out.map((s) => s.label)).toEqual(['销售毛利率 (%)']);
+    expect(out[0].color).toBe(FINANCIAL_COLORS.grossMargin);
+    expect(out[0].points).toEqual([
+      { time: '2026-03-31', value: 47.2 },
+      { time: '2026-06-30', value: 48.8 },
+    ]);
+  });
+
+  it('A3 毛利率两源合并:同报告期 F10 优先,reports 补 F10 缺失期', () => {
+    const reports = [
+      { report_date: '20260331', fields: { sales_gross_margin: 50 } },
+      { report_date: '20251231', fields: { sales_gross_margin: 40 } },
+    ];
+    const profit: F10Record[] = [
+      { metric: '销售毛利率', period: '2026-03-31', value_raw: '44.8', value_num: 44.8 },
+    ];
+    const out = financialTrendSeries(reports, profit);
+    expect(out.find((s) => s.label === '销售毛利率 (%)')!.points).toEqual([
+      { time: '2025-12-31', value: 40 },
+      { time: '2026-03-31', value: 44.8 },
+    ]);
+  });
+
   it('毛利率与净资产收益率均无 → 仅净利润/每股收益两条线', () => {
     const reports = [
       { report_date: '20260331', fields: { net_profit: 100, eps: 0.5, net_worth_return_rate: NaN, sales_gross_margin: NaN } },
@@ -173,5 +204,19 @@ describe('salesGrossMargin (业绩卡片销售毛利率)', () => {
       { metric: '销售毛利率', period: '2026-03-31', value_raw: '---', value_num: NaN },
     ];
     expect(Number.isNaN(salesGrossMargin(profitWithNa, '20260331'))).toBe(true);
+  });
+
+  it('A3 无 F10 记录时回退 reports[].fields.sales_gross_margin(hk/us)', () => {
+    expect(salesGrossMargin([], '20260630', { sales_gross_margin: 46.3 })).toBeCloseTo(46.3, 6);
+    const profitWithNa: F10Record[] = [
+      { metric: '销售毛利率', period: '2026-06-30', value_raw: '---', value_num: NaN },
+    ];
+    expect(salesGrossMargin(profitWithNa, '20260630', { sales_gross_margin: 46.3 })).toBeCloseTo(46.3, 6);
+  });
+
+  it('A3 F10 有值时优先于 reports 字段;字段缺失/非数值 → NaN', () => {
+    expect(salesGrossMargin(profit, '20260331', { sales_gross_margin: 50 })).toBeCloseTo(44.8, 6);
+    expect(Number.isNaN(salesGrossMargin([], '20260630'))).toBe(true);
+    expect(Number.isNaN(salesGrossMargin([], '20260630', { sales_gross_margin: 'n/a' }))).toBe(true);
   });
 });
