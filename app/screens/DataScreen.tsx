@@ -137,8 +137,11 @@ export default React.memo(function DataScreen({ stockInformation, dataVersion, t
   // 概览槽陈旧(沿用前几天采集值)→ 对应 cell 同样缀 ⚠(映射按概览键名)。
   const STALE_CELLS: Record<string, string[]> = {
     latest_price: ['最新价'],
+    change_percent: ['涨跌幅'],
     pe_dynamic: ['动态PE'],
     pb: ['市净率'],
+    change_percent_60d: ['60日'],
+    change_percent_ytd: ['YTD'],
     eps: ['每股收益'],
     week_52_high: ['52周高低'],
     week_52_low: ['52周高低'],

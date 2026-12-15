@@ -9,6 +9,7 @@ import { LAST_RUN_KEY } from '../src/lastRun.ts';
 import { DEMO_F10_KEY } from '../src/metaKeys.ts';
 import { asiaToday } from '../src/gates.ts';
 import type { FinalReport, PipelineEvent, PipelineRunner, RunOptions } from '../src/events.ts';
+import type { WebCollectResult } from '../src/webCollect.ts';
 import {
   AnalysisController,
   type AnalysisDeps,
@@ -922,5 +923,171 @@ describe('AnalysisController · 采集解析出另一代码形式(S2-2)', () => 
     expect(h.runner.runs).toHaveLength(1);
     expect(h.runner.runs[0]?.ticker).toBe('09988.HK');
     expect(h.snap().lastRunTicker).toBe('09988.HK');
+  });
+});
+
+// ─── R4-12:native 冷启动 start 必须等待 storeReady + injectDeviceStore ─────────
+describe('AnalysisController 启动前置(R4-12)', () => {
+  it('native start 先等待 storeReady 与 injectDeviceStore 再采集', async () => {
+    const order: string[] = [];
+    const ready = Promise.withResolvers<void>();
+    const inject = Promise.withResolvers<void>();
+    const h = makeHarness({
+      runnerImpl: async () => makeReport(),
+      overrides: {
+        storeReady: async () => {
+          order.push('storeReady');
+          await ready.promise;
+        },
+        injectDeviceStore: async () => {
+          order.push('inject');
+          await inject.promise;
+        },
+        collect: async (ticker) => {
+          order.push('collect');
+          return { ticker, f10Text: '', snapshot: null, name: '测试股', capital: null };
+        },
+      },
+    });
+    const p = h.ctrl.start('600036', 'cn');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['storeReady']);
+    ready.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['storeReady', 'inject']);
+    inject.resolve();
+    await p;
+    expect(order).toEqual(['storeReady', 'inject', 'collect']);
+  });
+
+  it('native storeReady 失败:start 报错且不采集;重试会重新执行前置', async () => {
+    let fail = true;
+    let readyCalls = 0;
+    let injectCalls = 0;
+    const h = makeHarness({
+      runnerImpl: async () => makeReport(),
+      overrides: {
+        storeReady: async () => {
+          readyCalls += 1;
+          if (fail) throw new Error('IDB 打不开');
+        },
+        injectDeviceStore: () => {
+          injectCalls += 1;
+        },
+      },
+    });
+    await h.ctrl.start('600036', 'cn');
+    expect(h.snap().error).toContain('IDB 打不开');
+    expect(h.runner.runs).toHaveLength(0);
+    expect(injectCalls).toBe(0);
+    expect(h.snap().running).toBe(false);
+
+    fail = false;
+    await h.ctrl.start('600036', 'cn');
+    expect(readyCalls).toBe(2);
+    expect(injectCalls).toBe(1);
+    expect(h.runner.runs).toHaveLength(1);
+    expect(h.snap().error).toBeNull();
+  });
+});
+
+// ─── R4-03:采集内层 catch 必须带代数/timedOut 守卫 ───────────────────────────
+describe('AnalysisController 采集失败代数守卫(R4-03)', () => {
+  it('取消并重开后,旧代采集失败不得覆盖新一轮的 error', async () => {
+    const first = Promise.withResolvers<WebCollectResult>();
+    const second = Promise.withResolvers<WebCollectResult>();
+    let call = 0;
+    const h = makeHarness({
+      runnerImpl: async () => makeReport(),
+      overrides: {
+        collect: async () => (++call === 1 ? first.promise : second.promise),
+      },
+    });
+    const pA = h.ctrl.start('600036', 'cn');
+    await new Promise((r) => setTimeout(r, 0));
+    h.ctrl.cancel();
+    const pB = h.ctrl.start('000001', 'cn');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.snap().running).toBe(true);
+
+    first.reject(new Error('旧代采集超时'));
+    await pA;
+    expect(h.snap().error).toBeNull(); // 旧代失败未写进新一轮
+    expect(h.snap().running).toBe(true);
+
+    second.resolve({ ticker: '000001', f10Text: '', snapshot: null, name: '测试股', capital: null });
+    await pB;
+    expect(h.snap().error).toBeNull();
+    expect(h.runner.runs).toHaveLength(1);
+  });
+
+  it('看门狗已中止后,采集迟到失败不得覆盖中止横幅', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = Promise.withResolvers<WebCollectResult>();
+      const h = makeHarness({
+        overrides: {
+          collect: async () => gate.promise,
+        },
+      });
+      const p = h.ctrl.start('600036', 'cn');
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(h.snap().error).toContain('无任何进展');
+
+      gate.reject(new Error('采集超时'));
+      await p;
+      expect(h.snap().error).toContain('无任何进展');
+      expect(h.snap().error).not.toContain('行情采集失败');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ─── S5:看门狗中止后迟到的降级 done 不得清掉中止横幅 ─────────────────────────
+describe('AnalysisController 迟到降级 done(S5)', () => {
+  it('看门狗中止后迟到的 degraded done:保留中止横幅,不置 hasDone/lastRun', async () => {
+    vi.useFakeTimers();
+    try {
+      const entered = Promise.withResolvers<void>();
+      const h = makeHarness({
+        runnerImpl: async () => {
+          entered.resolve();
+          return new Promise<undefined>(() => {}); // 永不 settle:看门狗先超时
+        },
+      });
+      void h.ctrl.start('600036', 'cn');
+      await entered.promise;
+      vi.advanceTimersByTime(300_000);
+      expect(h.snap().error).toContain('无任何进展');
+
+      h.runner.emit({ type: 'done', report: makeReport({ degraded: true }) });
+      expect(h.snap().error).toContain('无任何进展'); // 中止横幅保留
+      expect(h.snap().hasDone).toBe(false);
+      expect(h.snap().lastRunAt).toBeNull();
+      expect(h.store.getMeta(LAST_RUN_KEY)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ─── L6-7:dispose 释放 runner 订阅 ───────────────────────────────────────────
+describe('AnalysisController.dispose(L6-7)', () => {
+  it('销毁后退订 runner:迟到事件不再写入控制器', () => {
+    const h = makeHarness();
+    expect(h.runner.listenerCount()).toBe(1);
+    h.ctrl.dispose();
+    expect(h.runner.listenerCount()).toBe(0);
+
+    h.runner.emit({ type: 'progress', message: '销毁后事件' });
+    expect(h.ctrl.snapshot().events).toEqual([]);
+  });
+
+  it('幂等:重复 dispose 不抛错', () => {
+    const h = makeHarness();
+    h.ctrl.dispose();
+    expect(() => h.ctrl.dispose()).not.toThrow();
+    expect(h.runner.listenerCount()).toBe(0);
   });
 });

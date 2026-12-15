@@ -7,7 +7,8 @@ import { useTheme, type Theme } from '../theme';
 
 export default function MarkdownText({ content }: { content: string }) {
   const theme = useTheme();
-  return <Markdown style={markdownStyles(theme)}>{content}</Markdown>;
+  const styles = React.useMemo(() => markdownStyles(theme), [theme]);
+  return <Markdown style={styles}>{content}</Markdown>;
 }
 
 function markdownStyles(theme: Theme) {

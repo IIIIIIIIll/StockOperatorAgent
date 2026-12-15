@@ -189,6 +189,11 @@ export class AnalysisController {
   private timedOut = false;
   /** 空闲看门狗(独立单元;this.deps 就绪后在构造函数里实例化)。 */
   private readonly watchdog: RunWatchdog;
+  /** runner 事件订阅的退订函数(dispose/effect 重挂释放;null = 未订阅)。 */
+  private runnerUnsub: (() => void) | null = null;
+  /** 启动前置(storeReady → native 设备注入)的单飞 promise: bootstrap 与
+   *  native start() 共用同一次执行;失败后清空,下一次调用可重试。 */
+  private storeReadyPromise: Promise<void> | null = null;
 
   constructor(deps: AnalysisDeps) {
     this.deps = deps;
@@ -240,17 +245,33 @@ export class AnalysisController {
       notify: () => this.notifier.notify(),
       isRunning: () => this.st.running,
     });
-    // runner 订阅随控制器生命周期存在(构造即订阅;根 hook 常驻不卸载)。
-    // 按代分派:订阅本身不动,换 runHandler 即隔离孤儿运行的事件。
-    // 无运行时的游离事件(测试/探针直推)仍交给 handleEvent,保持旧行为。
+    // runner 订阅随控制器生命周期存在(构造即订阅)。按代分派:换 runHandler
+    // 即隔离孤儿运行的事件;无运行时的游离事件(测试/探针直推)仍交给
+    // handleEvent,保持旧行为。
     // P1-1(评审 2026-11-09):runHandler 的闭包比的是「处理器自己的 seq」,只要
     // 新一轮 start() 装了新闭包,孤儿运行的事件也会匹配 —— 必须在派发前按事件
     // 自带的 runTag 判来源。runTag 缺省 = 未经 runner 的直推事件,照旧放行。
-    deps.runner.subscribe((e) => {
+    this.attachRunner();
+  }
+
+  /** 订阅 runner 事件(幂等):dispose 后由 subscribe/effect 重挂恢复。 */
+  private attachRunner(): void {
+    if (this.runnerUnsub) return;
+    this.runnerUnsub = this.deps.runner.subscribe((e) => {
       if (e.runTag !== undefined && e.runTag !== this.runSeq) return;
       if (this.runHandler) this.runHandler(e);
       else this.handleEvent(e);
     });
+  }
+
+  /** 释放控制器持有的 runner 订阅与计时器(hook 卸载时调用)。
+   *  幂等;之后再次 subscribe() 会重新接上 runner(Fast Refresh/StrictMode
+   *  effect 重跑时同一实例仍可继续消费事件)。 */
+  dispose(): void {
+    this.runnerUnsub?.();
+    this.runnerUnsub = null;
+    this.watchdog.clear();
+    this.notifier.clear();
   }
 
   /** ── 取消当前分析 ──────────────────────────────────────────────────────
@@ -294,7 +315,7 @@ export class AnalysisController {
     return this.history.refreshHistory(migrateLastRun);
   }
 
-  async openRun(id: string): Promise<void> {
+  async openRun(id: string): Promise<boolean> {
     return this.history.openRun(id);
   }
 
@@ -334,6 +355,7 @@ export class AnalysisController {
 
   /** UI 快照订阅(hook 挂载 effect 调用;返回退订函数,同 runner.subscribe 契约)。 */
   subscribe(fn: (s: AnalysisSnapshot) => void): () => void {
+    this.attachRunner();
     return this.notifier.subscribe(fn);
   }
 
@@ -387,9 +409,10 @@ export class AnalysisController {
     const t0 = d.nowMs();
     d.log.info(`应用启动:TS 版投资委员会(web)`);
     // 持久化后端就绪(IndexedDB 打开 + 内存 hydrate / 文件读回)后再加载——
-    // freshness 门(同日跳过)需读跨会话 lastDataUpdate/report_date
+    // freshness 门(同日跳过)需读跨会话 lastDataUpdate/report_date;native 采集
+    // 注入先于任何采集(与 start() 共用同一次前置,见 ensureStoreReady)。
     try {
-      await d.storeReady();
+      await this.ensureStoreReady();
     } catch (err) {
       const msg = describeError(err);
       d.log.error(`存储就绪失败:${msg}`);
@@ -397,9 +420,6 @@ export class AnalysisController {
       this.notifier.notify();
       return;
     }
-    // native(RN 真机)采集注入先于任何采集(保持原时序:setDeviceStore 在
-    // start() 采集前完成);web 不使用。
-    if (d.platform !== 'web') await d.injectDeviceStore?.();
     // N-2:start() 优先 —— storeReady 挂起期间用户已点「开始分析」(UI 仅按
     // running 禁用按钮),若继续载入 demo / 恢复 lastRun 缓存,会把上次会话的
     // events/statuses/hasDone 覆盖进运行中的会话。守卫:运行中 → bootstrap 到此
@@ -456,6 +476,22 @@ export class AnalysisController {
     d.log.info(`联网搜索供应商:${envValue('TAVILY_API_KEY') ? 'Tavily(优先)' : 'DuckDuckGo(免 key)'}`);
     s.dataVersion = 1; // store 为模块级对象:显式触发重渲染
     this.notifier.notify();
+  }
+
+  /** 启动前置单飞:storeReady → native 设备注入(幂等)。bootstrap 与 native
+   *  start() 都 await 同一 promise,冷启动首次点击不再早于注入;失败清空缓存,
+   *  下一次调用重新尝试(否则一次 storeReady 失败会让会话永不注入)。 */
+  private ensureStoreReady(): Promise<void> {
+    if (this.storeReadyPromise) return this.storeReadyPromise;
+    const p = (async () => {
+      await this.deps.storeReady();
+      if (this.deps.platform !== 'web') await this.deps.injectDeviceStore?.();
+    })();
+    this.storeReadyPromise = p;
+    void p.catch(() => {
+      if (this.storeReadyPromise === p) this.storeReadyPromise = null;
+    });
+    return p;
   }
 
   /** 设置面板变更:更新状态 + 持久化 + 能力开关注入。D9:错误横幅仅在非运行态
@@ -530,6 +566,22 @@ export class AnalysisController {
     // 前台服务保活:分析分钟级,切后台/锁屏保持进程前台;结束在 finally 停止
     d.keepAliveStart(`正在分析 ${nt}`, 'AI 分析进行中,可切到后台等待完成');
     try {
+      // R4-12:native 冷启动首次点击可能早于 bootstrap 完成 —— 先等待与
+      // bootstrap 共用的 storeReady + injectDeviceStore,再采集(否则
+      // collectForDevice 报「store 未注入」;storeReady 失败后也可重试)。
+      if (d.platform !== 'web') {
+        try {
+          await this.ensureStoreReady();
+        } catch (err) {
+          if (seq !== this.runSeq) return;
+          const msg = describeError(err);
+          d.log.error(`启动前置失败:${msg}`);
+          s.error = `启动失败:${msg}`;
+          this.notifier.notify();
+          return;
+        }
+        if (this.timedOut || seq !== this.runSeq) return;
+      }
       // web 走同源代理(绕开 CORS;绝对 URL——SDK 的 new URL 不接受相对路径);
       // Node/真机直连。代理前缀不含 /v1(SDK 自行拼接路径)
       const proxyOrigin = globalThis.location?.origin;
@@ -574,6 +626,8 @@ export class AnalysisController {
         if (this.runSeq === seq) this.watchdog.arm();
         this.notifier.notify();
       } catch (err) {
+        // R4-03:旧代(已取消/新一轮/看门狗已中止)的采集失败不得写进当前会话
+        if (seq !== this.runSeq || this.timedOut) return;
         const detail = describeError(err);
         d.log.error(`采集失败:${detail}`);
         s.error = `行情采集失败:${detail}`;
@@ -721,8 +775,9 @@ export class AnalysisController {
       void store.flush().then(reportPersistError, () => {});
     }
     // 看门狗已中止但真实结果仍到达:撤掉「已中止」横幅 —— 否则会同时显示
-    // 「✗ 分析已 300 秒…已中止」与完成态(S5-5)。
-    if (this.timedOut) {
+    // 「✗ 分析已 300 秒…已中止」与完成态(S5-5)。降级 done 不撤:它不写 lastRun/
+    // 历史、不置 hasDone,撤掉横幅会留下「无结果、无错误、无完成」的空屏(S5 复验)。
+    if (this.timedOut && !report.degraded) {
       this.timedOut = false;
       s.error = null;
       d.log.info('看门狗中止后收到完整结果:撤销中止提示');

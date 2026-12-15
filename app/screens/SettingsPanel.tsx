@@ -45,7 +45,7 @@ const CAP_ROWS: Array<{ key: keyof SettingsState['caps']; label: string }> = [
 
 export default function SettingsPanel({ onSettingsChange, probeReachability }: Props) {
   const theme = useTheme();
-  const styles = makeStyles(theme);
+  const styles = React.useMemo(() => makeStyles(theme), [theme]);
   const [settings, setSettings] = React.useState<SettingsState>(() => loadSettings());
   const [reach, setReach] = React.useState<ReachabilityResult | 'idle' | 'checking'>('idle');
   // 数字输入框的本地草稿串（input 只改这里，失焦时 commitCap 才夹值提交）

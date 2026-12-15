@@ -100,6 +100,40 @@ describe('loadSettings EXPO_PUBLIC_LLM_* 环境兜底(web 环境真实分发链)
       keys: { ...d.keys, llmApiKey: 'env-key', llmModel: 'env-model', llmBaseUrl: 'https://env.example/v1' },
     });
   });
+
+  it('R4-13:keys 非字符串/非布尔值被丢弃,不会让 missingLlmKeys 崩', async () => {
+    mem.set(
+      'soa:settings',
+      JSON.stringify({
+        keys: {
+          llmApiKey: 123,
+          llmModel: { bad: true },
+          llmBaseUrl: ['x'],
+          tdxApiKey: 'tdx-ok',
+          billionsApiKey: null,
+          langsmithKey: 456,
+          langsmithProject: 'proj',
+          langsmithTracing: 'yes',
+        },
+      }),
+    );
+    const { loadSettings, missingLlmKeys } = await import('../app/lib/settings.ts');
+    const s = loadSettings();
+    const d = defaultSettings();
+    expect(s.keys).toEqual({
+      ...d.keys,
+      tdxApiKey: 'tdx-ok',
+      langsmithProject: 'proj',
+    });
+    expect(() => missingLlmKeys(s.keys)).not.toThrow();
+    expect(missingLlmKeys(s.keys)).toEqual(['LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL']);
+  });
+
+  it('R4-13:合法 boolean langsmithTracing 保留', async () => {
+    mem.set('soa:settings', JSON.stringify({ keys: { langsmithTracing: true } }));
+    const { loadSettings } = await import('../app/lib/settings.ts');
+    expect(loadSettings().keys.langsmithTracing).toBe(true);
+  });
 });
 
 // S8-6（评审 2026-11-08）：安卓发布版禁明文 http，失败时只显示裸 Network request

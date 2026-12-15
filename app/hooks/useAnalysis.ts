@@ -75,7 +75,7 @@ export interface UseAnalysis {
   onSettingsChange: (next: SettingsState) => void;
   /** 历史抽屉:重读列表 / 打开一条 / 返回实时 / 删除 / 清空。 */
   refreshHistory: () => Promise<void>;
-  openRun: (id: string) => Promise<void>;
+  openRun: (id: string) => Promise<boolean>;
   closeRun: () => void;
   deleteRuns: (ids: string[]) => Promise<void>;
   clearHistory: () => Promise<void>;
@@ -181,7 +181,14 @@ export function useAnalysis(): UseAnalysis {
   React.useEffect(() => {
     const off = ctrl.subscribe(setSnap);
     void ctrl.bootstrap(); // 启动链(订阅先建立,与抽取前两 effect 时序一致)
-    return off;
+    return () => {
+      off();
+      // L6-7:卸载/重挂时释放控制器持有的 runner 订阅与计时器 —— 旧实现只
+      // 退订快照,孤儿控制器仍在折叠每个 token 事件并保留看门狗/广播定时器。
+      // 若 effect 重跑(StrictMode/Fast Refresh),setup 里的 ctrl.subscribe 会
+      // 经 AnalysisController.subscribe 重新接上 runner。
+      ctrl.dispose();
+    };
   }, [ctrl]);
 
   // 前台回归:补释放推迟的保活 + 补一次广播(锁屏期间压下的合并帧)

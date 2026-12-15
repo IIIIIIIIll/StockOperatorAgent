@@ -271,13 +271,39 @@ describe('useAnalysis', () => {
     expect(__appStateListeners()).toBe(0);
   });
 
-  it('回前台补一次广播（锁屏期间压下的合并帧不丢）', async () => {
-    const { api } = mount();
+  it('回前台:释放推迟的保活并补一次合并广播(R4-23)', async () => {
+    const { root, api } = mount();
     await flush();
+    // 后台期间完成一次运行 → stopKeepAlive 推迟(不立即硬停)
     act(() => __setAppState('background'));
-    act(() => __setAppState('active'));
+    await act(async () => {
+      await api().start('600036', 'cn');
+    });
     await flush();
-    // 刷新不会把已有正文清掉,也不会抛
-    expect(api().running).toBe(false);
+    expect(h.state.keepAliveStops).toBe(0);
+
+    // 后台压下的 token 合并帧:立即回前台应由 AppState 监听清定时器并补发
+    act(() => {
+      h.state.emit({
+        type: 'token',
+        runTag: 1,
+        roleKey: 'fundamental_analysis',
+        node: 'fundamental_analysis_expert',
+        delta: 'BG',
+      });
+    });
+    act(() => __setAppState('active'));
+    expect(h.state.keepAliveStops).toBe(1); // 宽限保活已硬停
+    expect(api().partials.fundamental_analysis_expert).toBe('BG'); // 合并帧已补发
+    act(() => root.unmount());
+  });
+
+  it('卸载时释放控制器 runner 订阅(L6-7)', async () => {
+    const before = h.listeners.size;
+    const { root } = mount();
+    await flush();
+    expect(h.listeners.size).toBe(before + 1);
+    act(() => root.unmount());
+    expect(h.listeners.size).toBe(before);
   });
 });

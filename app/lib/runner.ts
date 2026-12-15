@@ -248,7 +248,11 @@ export async function makeBillionsIntel(
     text = parts.length
       ? `【亿信金融数据库】\n${parts.join('\n\n')}`
       : `（${emptyResultPhrase('亿信金融数据库')}，跳过${ticker}的财务问数）`;
-  } catch {
+  } catch (err) {
+    // R4-26:降级前先留痕（error-handling「Log first, degrade second」）——
+    // 空 catch 会永久丢失 BillionsApiError 的原因。
+    const detail = err instanceof Error ? err.message : String(err);
+    warn(`亿信金融问数获取失败,跳过 ${ticker}:${detail}`);
     text = `（${queryFailurePhrase('亿信金融数据库')}，跳过${ticker}的财务问数）`;
   }
   return () => text;

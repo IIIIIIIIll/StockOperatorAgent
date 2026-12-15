@@ -101,6 +101,23 @@ describe('RunHistoryController.openRun / closeRun', () => {
     expect(deps.state.viewingRun).toBeNull();
   });
 
+  it('openRun 返回是否真的打开(R4-11:调用方据结果决定是否关抽屉)', async () => {
+    const deps = makeDeps();
+    const ctl = new RunHistoryController(deps);
+    expect(await ctl.openRun('run-1')).toBe(true);
+    expect(await ctl.openRun('nope')).toBe(false);
+
+    const broken = makeDeps({
+      runArchive: {
+        ...createMemoryRunArchive(),
+        load: async () => {
+          throw new Error('idb blocked');
+        },
+      },
+    });
+    await expect(new RunHistoryController(broken).openRun('run-1')).resolves.toBe(false);
+  });
+
   it('CR-03:先点 A 再点 B,A 的迟到 load 不得把用户拽回 A', async () => {
     // 闸门让 A 的 load 卡住,期间发起 B 并完成
     let openA: () => void = () => {};

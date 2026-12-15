@@ -48,7 +48,7 @@ export default React.memo(function HistoryPanel({
 }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = makeStyles(theme);
+  const styles = React.useMemo(() => makeStyles(theme), [theme]);
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<string[]>([]);
   /** 待确认的破坏性动作(行内确认条,失败可取消)。 */

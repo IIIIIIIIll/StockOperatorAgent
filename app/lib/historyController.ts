@@ -104,10 +104,12 @@ export class RunHistoryController {
   }
 
   /** 打开一条历史(在现有报告 Tab 内复现)。运行中拒绝:事件流仍会写 events，
-   *  与历史内容混写后无法区分。首次打开暂存实时状态，closeRun 原样恢复。 */
-  async openRun(id: string): Promise<void> {
+   *  与历史内容混写后无法区分。首次打开暂存实时状态，closeRun 原样恢复。
+   *  返回是否真的打开了:调用方据此决定是否关闭历史抽屉(R4-11 —— 失败时把
+   *  抽屉关掉会让「历史记录不存在或已损坏」文案随面板一起卸载,用户看不到)。 */
+  async openRun(id: string): Promise<boolean> {
     const s = this.deps.state;
-    if (this.deps.isRunning()) return;
+    if (this.deps.isRunning()) return false;
     const seq = ++this.historySeq;
     s.historyLoading = true;
     this.deps.notify();
@@ -118,11 +120,11 @@ export class RunHistoryController {
       // 实时运行上。补一次检查。
       // CR-03:并发 openRun(点 A 后立刻点 B)时先发后到会用旧记录覆盖最新选择;
       // closeRun/删除同样递增代数,迟到的 load 不得把用户拽回历史态。
-      if (seq !== this.historySeq) return;
-      if (this.deps.isRunning()) return;
+      if (seq !== this.historySeq) return false;
+      if (this.deps.isRunning()) return false;
       if (!run) {
         s.historyError = '历史记录不存在或已损坏';
-        return;
+        return false;
       }
       if (!s.viewingRun) {
         // 暂存实时态(在 s 上就地覆盖，关闭时逐字段写回)
@@ -142,12 +144,14 @@ export class RunHistoryController {
       s.viewingRun = { id: run.id, at: run.at, ticker: run.ticker, mode: run.mode };
       s.historyError = null;
       this.deps.log.info(`查看历史分析:${run.ticker} @ ${run.at}`);
+      return true;
     } catch (err) {
       if (seq === this.historySeq) {
         const msg = describeError(err);
         this.deps.log.error(`读取历史分析失败:${msg}`);
         s.historyError = `读取历史失败:${msg}`;
       }
+      return false;
     } finally {
       // S10-3:陈旧 load 的收尾不得清掉更新那一轮的 loading
       if (seq === this.historySeq) {

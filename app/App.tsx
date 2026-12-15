@@ -376,8 +376,11 @@ function AppContent() {
                   // R-22:PRD R5 只要求「在当前报告 Tab 内打开该次运行」——
                   // 不再顺手改写表单 ticker(静默改用户输入)也不再强切 Tab。
                   onOpen={(id) => {
-                    drawer.close();
-                    void a.openRun(id);
+                    // R4-11:等 openRun 结果再决定是否关抽屉 —— 旧实现先关抽屉,
+                    // 失败文案(historyError)只在已卸载的 HistoryPanel 渲染,用户看不到。
+                    void a.openRun(id).then((opened) => {
+                      if (opened) drawer.close();
+                    });
                   }}
                   onDelete={(ids) => void a.deleteRuns(ids)}
                   onClear={() => void a.clearHistory()}

@@ -111,8 +111,14 @@ export function loadSettings(): SettingsState {
       for (const name of Object.keys(d.keys)) {
         // `in` 对原始值直接抛 TypeError（盘上 {"keys":"x"} 就够）——旧实现在
         // 下面的裸 catch 里被吞成「全部设置回默认」，明码 Key 一起丢（评审 2026-11-19 S4）。
-        if (typeof persisted === 'object' && persisted !== null && name in persisted) {
-          savedKeys[name] = persisted[name];
+        if (typeof persisted !== 'object' || persisted === null || !(name in persisted)) continue;
+        const value = persisted[name];
+        // R4-13:逐键校验值类型 —— 盘上 {"keys":{"llmApiKey":123}} 若原样进
+        // state,App 首渲染在 ErrorBoundary 之外调用 missingLlmKeys().trim() → 白屏。
+        if (name === 'langsmithTracing') {
+          if (typeof value === 'boolean') savedKeys[name] = value;
+        } else if (typeof value === 'string') {
+          savedKeys[name] = value;
         }
       }
       loaded = {

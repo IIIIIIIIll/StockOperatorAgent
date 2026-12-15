@@ -44,7 +44,7 @@ export default React.memo(function ReportContent({
   roleKey, opinion, tabTitle, reports, finalDecision, partials, statuses, nodeName, reviseNodeName,
 }: Props) {
   const theme = useTheme();
-  const styles = makeStyles(theme);
+  const styles = React.useMemo(() => makeStyles(theme), [theme]);
   // 展开态按槽位索引记录;跨角色泄漏由 App.tsx 的 key={stateKey} remount 兜底
   const [expanded, setExpanded] = React.useState<Record<number, boolean>>({});
   // 节点 live 文本(partial 优先),节流后再交给 markdown 解析 —— 见 useThrottledText:

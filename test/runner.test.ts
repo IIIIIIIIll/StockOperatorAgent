@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import { AIMessage } from '@langchain/core/messages';
 import { Store, type DailyBar } from '../src/store.ts';
 import { createPipelineRunner, type PipelineEvent } from '../src/events.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { makeBillionsIntel } from '../app/lib/runner.ts';
 
 // F21 离线隔离(本文件此前零 env 治理):联网搜索强制关 + 亿信 key 删除
 // (client 主闸关)——防本机 env 残留触真网(20s fetch vs 15s testTimeout
@@ -177,5 +178,24 @@ describe('runner 并发守卫 (C2)', () => {
     expect(second!.final_decision).toBe('FINAL_REPORT');
     expect(events.filter((e) => e.type === 'error')).toHaveLength(0);
     await first; // 孤儿运行收敛(仅验证不挂死)
+  });
+});
+
+describe('makeBillionsIntel 失败留痕(R4-26)', () => {
+  it('亿信金融问数失败:降级占位并 warn 原因', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('ECONNRESET upstream');
+    });
+    try {
+      const out = await makeBillionsIntel('600036', 'test-key');
+      expect(out?.('600036')).toContain('亿信金融数据库');
+      expect(
+        warnSpy.mock.calls.some((args) => String(args[0]).includes('ECONNRESET upstream')),
+      ).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

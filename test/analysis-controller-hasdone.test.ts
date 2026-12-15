@@ -191,13 +191,17 @@ describe('AnalysisController.restore hasDone(D15 置位点)', () => {
   });
 });
 
-describe('AnalysisController bootstrap/start 交错(N-2)', () => {
-  it('storeReady 挂起期间 start() 先行:bootstrap 恢复段跳过,不覆盖运行中会话', async () => {
+describe('AnalysisController bootstrap/start 交错(N-2 + R4-12)', () => {
+  it('storeReady 挂起期间 start() 先行:等待同一前置,bootstrap 恢复段跳过,不覆盖运行中会话', async () => {
     const storeReadyGate = deferred<void>();
     const runnerGate = deferred<void>();
     const runnerEntered = deferred<void>();
+    let readyCalls = 0;
     const h = makeHarness({
-      storeReady: () => storeReadyGate.promise,
+      storeReady: () => {
+        readyCalls += 1;
+        return storeReadyGate.promise;
+      },
       runnerImpl: async () => {
         // 运行保持 in-flight:先发一个活运行事件,再挂起到测试放行
         h.runner.emit({ type: 'progress', message: '正在采集行情' });
@@ -219,12 +223,14 @@ describe('AnalysisController bootstrap/start 交错(N-2)', () => {
       }),
     );
     const boot = h.ctrl.bootstrap(); // 挂起在 storeReady
-    const startPromise = h.ctrl.start('600036', 'cn'); // start() 内部 await runner.run → 挂起
-    await runnerEntered.promise; // 确定 start() 已进入 runner(running=true)
-    expect(h.snap().running).toBe(true);
+    const startPromise = h.ctrl.start('600036', 'cn'); // R4-12:等待同一前置,不先跑
+    expect(h.snap().running).toBe(true); // 运行态已同步置位 → bootstrap 恢复段应跳过
+    expect(h.runner.runs).toHaveLength(0); // 尚未进入 runner(storeReady 仍挂起)
 
-    storeReadyGate.resolve(); // bootstrap 恢复 → 守卫(running)应跳过 demo/lastRun 恢复块
-    await boot;
+    storeReadyGate.resolve(); // 放行共享前置
+    await runnerEntered.promise; // start() 进入 runner(running=true)
+    await boot; // bootstrap 恢复 → 守卫(running)应跳过 demo/lastRun 恢复块
+    expect(readyCalls).toBe(1); // 单飞:同一前置只执行一次
     const s = h.snap();
     expect(s.running).toBe(true); // 运行未被 bootstrap 干扰
     expect(s.events.map((e) => e.type)).toEqual(['progress']); // 无上次会话 report 事件混入
