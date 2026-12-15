@@ -31,7 +31,7 @@ import { composeReports } from './reports.ts';
 import {
   capitalKey, demoDataKey, encodeMeta, f10Key, overviewStaleKey, unadjustedKey, yahooAnnualKey, yahooCapitalKey, yahooProfileKey,
 } from './metaKeys.ts';
-import { readYahooAnnualRows } from './storeInputs.ts';
+import { readOverviewStale, readYahooAnnualRows } from './storeInputs.ts';
 
 /** 两链共有的输入(顺序/去重/幂等全部由 store 实现负责)。 */
 interface ApplyInputBase {
@@ -90,6 +90,9 @@ function mergeOverview(
   existingAsOf: string | null = null,
   /** 本次采集日;与 existingAsOf 相同 ⇒ 沿用同一天的值,不算陈旧 */
   today: string | null = null,
+  /** 既有 overview-stale 标记(槽 → 原采集日):二次/多次降级沿用旧值时必须
+   *  保留最初的 asOf,不能被每次写回的 overviewLastUpdate=today 漂移或清空。 */
+  priorStale: Record<string, string> = {},
 ): MergedOverview {
   const overview: Record<string, number | string> = { ...incoming };
   const stale: Record<string, string> = {};
@@ -97,8 +100,14 @@ function mergeOverview(
   for (const [key, oldValue] of Object.entries(existing)) {
     if (!isUsableOverviewValue(overview[key]) && isUsableOverviewValue(oldValue)) {
       overview[key] = oldValue as number | string;
-      // 只记「确实跨天」的槽 —— 同日重采沿用旧值不是降级,不该报警。
-      if (existingAsOf && existingAsOf !== today) stale[key] = existingAsOf;
+      const priorAsOf = priorStale[key];
+      if (typeof priorAsOf === 'string' && priorAsOf !== '') {
+        // 已经是陈旧槽:保留最初采集日(同日二次降级/跨天再降级都不改写)
+        stale[key] = priorAsOf;
+      } else if (existingAsOf && existingAsOf !== today) {
+        // 只记「确实跨天」的槽 —— 同日重采沿用旧值不是降级,不该报警。
+        stale[key] = existingAsOf;
+      }
     }
   }
   return { overview, stale };
@@ -181,8 +190,8 @@ function applyCn(store: StoreLike, input: CnApplyInput): WebCollectResult {
   }
   // 前复权降级标记(§8 登记项 3 —— 旧实现只 warn):与 hk/us 的 unadjusted: 同键
   // 同语义,所以提示词块 1 与 DataScreen 横幅**不需要任何新代码**就能报警。
-  // 字段缺省(skipDaily → 本轮没碰 bars)→ 不动既有标记。
-  if (input.unadjusted !== undefined) {
+  // 字段缺省或 skipDaily(本轮没碰 bars)→ 不动既有标记。
+  if (!input.skipDaily && input.unadjusted !== undefined) {
     store.setMeta(unadjustedKey(input.ticker), input.unadjusted ?? '');
   }
   return {
@@ -200,6 +209,10 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
   const now = input.now ?? new Date();
   const market = input.market;
   const existing: StockRecord | null = store.getStock(input.ticker);
+  // 代理载荷字段级兜底(backlog #2):畸形/缺省 capital 或 reports 不得把
+  // TypeError 抛给调用方(webYahooCollect 注释承诺的护栏在单一 DP 兑现)。
+  const capital: YahooCapital = input.capital ?? { zongguben: NaN, liutongguben: NaN };
+  const reports: PerformanceReport[] = Array.isArray(input.reports) ? input.reports : [];
   // "今天"与"是否已收盘"必须来自同一个时刻(注入的 now),否则跨午夜/回放时两者分叉
   const today = marketToday(market, now);
   const lastBarDate = input.bars.length ? (input.bars[input.bars.length - 1]?.date ?? null) : null;
@@ -223,6 +236,7 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
     existing?.overview,
     existing?.overviewLastUpdate ?? null,
     today,
+    readOverviewStale(store, input.ticker),
   );
   store.putStock({
     ticker: input.ticker,
@@ -240,11 +254,11 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
   // 业绩报告:季度行 → performance_reports(report_date PK 幂等);年度行 →
   // yahoo-annual: meta(港股 Q4 与 FY 同为 12-31、美股 FY 末日同为 Q4 末日,
   // 同日两行在 PK 上相撞 → 分流,季度序列不被年度行污染且 FY 不丢)。
-  if (input.reports.length) {
+  if (reports.length) {
     const seen = new Set<string>();
     const quarterly: PerformanceReport[] = [];
     const annual: PerformanceReport[] = [];
-    for (const r of input.reports) {
+    for (const r of reports) {
       if (r.fields['period_kind'] === 'FY') {
         annual.push(r);
         continue;
@@ -275,13 +289,13 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
   if (input.profile) {
     store.setMeta(yahooProfileKey(input.ticker), encodeMeta(input.profile));
   }
-  if (Number.isFinite(input.capital.zongguben) || Number.isFinite(input.capital.liutongguben)) {
-    store.setMeta(yahooCapitalKey(input.ticker), encodeMeta(input.capital));
+  if (Number.isFinite(capital.zongguben) || Number.isFinite(capital.liutongguben)) {
+    store.setMeta(yahooCapitalKey(input.ticker), encodeMeta(capital));
   }
   // 前复权降级标记(§8.1):有原因 → 写键;已复权 → 写空串清掉旧标记
   // (StoreLike 无 deleteMeta,空串即"无标记",pipeline 侧按 falsy 判定)。
-  // 字段缺省(skipDaily:本次没碰 bars)→ 不动既有标记。
-  if (input.unadjusted !== undefined) {
+  // 字段缺省或 skipDaily(本次没碰 bars)→ 不动既有标记。
+  if (!input.skipDaily && input.unadjusted !== undefined) {
     store.setMeta(unadjustedKey(input.ticker), input.unadjusted ?? '');
   }
   return {
@@ -289,6 +303,6 @@ function applyYahoo(store: StoreLike, input: YahooApplyInput): WebCollectResult 
     f10Text: null,
     snapshot: input.snapshot,
     name: input.name,
-    capital: input.capital,
+    capital,
   };
 }

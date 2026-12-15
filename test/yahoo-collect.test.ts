@@ -575,6 +575,83 @@ describe('collectYahooForDevice(RN 直连,fake fetch)', () => {
     expect(before.getStock('0700.HK')?.overview?.currency).toBe('HKD');
     expect(before.getStock('0700.HK')?.lastDataUpdate).toBe(marketToday('hk'));
   });
+  // R4-01:skipDaily 时 bars 未更新,payload 不得带 unadjusted:null(否则
+  // applyCollected 按「已复权」写空串,清掉既有未复权警告而旧 bars 未更新)。
+  it('R4-01:skipDaily 不清除既有 unadjusted 标记,且 payload 省略 unadjusted 字段', async () => {
+    const store = new InMemoryStore();
+    setYahooStore(store);
+    store.addDatas('0700.HK', [{ date: '2024-01-02', open: 1, close: 2, high: 3, low: 1, volume: 100 }]);
+    store.putStock({
+      ticker: '0700.HK',
+      name: '腾讯',
+      overview: null,
+      overviewLastUpdate: null,
+      lastDataUpdate: marketToday('hk'),
+    });
+    store.setMeta('unadjusted:0700.HK', '既有未复权原因');
+    makeGlobalFetch([
+      { match: (u) => u.startsWith('https://fc.yahoo.com'), respond: () => jsonResponse({}, 200, { 'set-cookie': 'A3=device-a3; Path=/' }) },
+      { match: (u) => u.includes('/v8/finance/chart/'), respond: () => jsonResponse(chartBody('0700.HK')) },
+      { match: (u) => u.includes('/v1/test/getcrumb'), respond: () => textResponse('crumb-abc') },
+      { match: (u) => u.includes('/v10/finance/quoteSummary/'), respond: () => jsonResponse(QUOTE_BODY) },
+    ]);
+    await collectYahooForDevice('0700.HK');
+    expect(store.getMeta('unadjusted:0700.HK')).toBe('既有未复权原因');
+
+    const client = new YahooClient(undefined, () => 'fake-a3');
+    const payload = await collectYahooPayload(client, '0700.HK', { skipDaily: true });
+    expect(payload.unadjusted).toBeUndefined();
+    expect('unadjusted' in payload).toBe(false);
+  });
+
+  // backlog #3:分页窗口 200 + error 壳被静默丢弃 → 截断序列覆盖全量历史;
+  // 全部分页窗口皆空时还会让 unadjusted 按已复权清掉既有标记。
+  it('backlog#3:分页窗口 error 壳 → 抛错且不覆盖既有日K(不静默截断)', async () => {
+    const store = new InMemoryStore();
+    setYahooStore(store);
+    store.addDatas('0700.HK', [
+      { date: '2024-01-02', open: 1, close: 2, high: 3, low: 1, volume: 100 },
+      { date: '2024-01-03', open: 1, close: 2, high: 3, low: 1, volume: 100 },
+    ]);
+    let pagingCalls = 0;
+    makeGlobalFetch([
+      { match: (u) => u.startsWith('https://fc.yahoo.com'), respond: () => jsonResponse({}, 200, { 'set-cookie': 'A3=device-a3; Path=/' }) },
+      {
+        match: (u) => u.includes('/v8/finance/chart/'),
+        respond: (c) => {
+          if (c.url.includes('period1=')) {
+            pagingCalls += 1;
+            if (pagingCalls === 1) return jsonResponse(ERROR_CHART_BODY);
+          }
+          return jsonResponse(chartBody('0700.HK'));
+        },
+      },
+      { match: (u) => u.includes('/v1/test/getcrumb'), respond: () => textResponse('crumb-abc') },
+      { match: (u) => u.includes('/v10/finance/quoteSummary/'), respond: () => jsonResponse(QUOTE_BODY) },
+    ]);
+    await expect(collectYahooForDevice('0700.HK')).rejects.toThrow(/分页窗口无效/);
+    expect(store.getDatas('0700.HK')).toHaveLength(2);
+  });
+
+  it('backlog#3:全部分页窗口 error 壳 → 抛错且不清既有 unadjusted 标记', async () => {
+    const store = new InMemoryStore();
+    setYahooStore(store);
+    store.addDatas('0700.HK', [{ date: '2024-01-02', open: 1, close: 2, high: 3, low: 1, volume: 100 }]);
+    store.setMeta('unadjusted:0700.HK', '旧未复权原因');
+    makeGlobalFetch([
+      { match: (u) => u.startsWith('https://fc.yahoo.com'), respond: () => jsonResponse({}, 200, { 'set-cookie': 'A3=device-a3; Path=/' }) },
+      {
+        match: (u) => u.includes('/v8/finance/chart/'),
+        respond: (c) => jsonResponse(c.url.includes('period1=') ? ERROR_CHART_BODY : chartBody('0700.HK')),
+      },
+      { match: (u) => u.includes('/v1/test/getcrumb'), respond: () => textResponse('crumb-abc') },
+      { match: (u) => u.includes('/v10/finance/quoteSummary/'), respond: () => jsonResponse(QUOTE_BODY) },
+    ]);
+    await expect(collectYahooForDevice('0700.HK')).rejects.toThrow(/分页窗口无效/);
+    expect(store.getMeta('unadjusted:0700.HK')).toBe('旧未复权原因');
+    expect(store.getDatas('0700.HK')).toHaveLength(1);
+  });
+
   // S2-1(评审 2026-11-08):skipDaily 时 bars 为空、prevClose 无从推算,chart meta 的
   // chartPreviousClose 是「5 日窗口之前」的收盘(≠ 昨收);旧实现直接回退并把
   // ≈5 个交易日陈旧的值覆盖进 store(mergeOverview 只在非有限值时才保留旧值)。
@@ -1065,6 +1142,35 @@ describe('applyYahooCollectedToStore B3:字段级合并(降级不覆盖既有好
       new Date('2026-08-21T02:00:00Z'),
     );
     expect(store.getMeta('overview-stale:0700.HK')).toBe('');
+  });
+
+  // R4-08:overviewLastUpdate 每次采集都写回 today,旧实现同日二次降级
+  // existingAsOf === today → stale 为空清掉标记;跨天则把原始陈旧日期漂移。
+  it('R4-08:多次降级保留 overview-stale 原 asOf,同日不清空、跨天不漂移', () => {
+    const store = new InMemoryStore();
+    seedStock(store, { latest_price: 400, pe_dynamic: 12.5, volume: 1_000_000 });
+    const degraded = payload({ latest_price: NaN, pe_dynamic: NaN, volume: NaN });
+    // 首次降级(2026-09-01):三槽沿用 2026-08-21 旧值
+    applyYahooCollectedToStore(store, degraded, 'hk', new Date('2026-09-01T02:00:00Z'));
+    expect(readOverviewStale(store, '0700.HK')).toEqual({
+      latest_price: '2026-08-21',
+      pe_dynamic: '2026-08-21',
+      volume: '2026-08-21',
+    });
+    // 同日第二次降级:保留原 asOf,不得清空
+    applyYahooCollectedToStore(store, degraded, 'hk', new Date('2026-09-01T03:00:00Z'));
+    expect(readOverviewStale(store, '0700.HK')).toEqual({
+      latest_price: '2026-08-21',
+      pe_dynamic: '2026-08-21',
+      volume: '2026-08-21',
+    });
+    // 跨天再降级:原 asOf 仍是 2026-08-21,不得漂移成 2026-09-01
+    applyYahooCollectedToStore(store, degraded, 'hk', new Date('2026-09-02T02:00:00Z'));
+    expect(readOverviewStale(store, '0700.HK')).toEqual({
+      latest_price: '2026-08-21',
+      pe_dynamic: '2026-08-21',
+      volume: '2026-08-21',
+    });
   });
 
   it('新有效值(有限数值/非空字符串)覆盖旧值', () => {

@@ -112,17 +112,34 @@ export async function fetchStockName(
   }
 }
 
-/** xdxr 事件拉取 → qfqAdjust 输入（market/code 从 ticker 推断：inferExchange
- *  0=深 1=沪 对齐 pytdx 契约；code 为 6 位裸代码）。失败 → []（qfq 不阻断采集）。 */
-export async function fetchXdxrEvents(client: TdxClient, ticker: string): Promise<XdxrEventLike[]> {
+export interface XdxrFetchOutcome {
+  events: XdxrEventLike[];
+  /** 拉取失败原因；null = 请求成功（可能 0 条事件，区别于失败）。 */
+  error: string | null;
+}
+
+/** xdxr 事件拉取（带失败状态）→ collectAll 消费：失败不能与「无事件」同为 []，
+ *  否则 applyQfq 返回 reason:null，把未复权伪装成已复权。 */
+export async function fetchXdxrEventsOutcome(
+  client: TdxClient,
+  ticker: string,
+): Promise<XdxrFetchOutcome> {
   try {
     const events = await getXdxrInfo(client, inferExchange(ticker) as number, ticker);
-    return events.map(toXdxrEventLike);
+    return { events: events.map(toXdxrEventLike), error: null };
   } catch (err) {
     // 复权事件缺 → 后续 qfq 变成恒等变换（bar 带着除权跳空进指标），必须留痕。
-    warn(`TDX 除权除息事件拉取失败 ${ticker}，本轮不做前复权:${describe(err)}`);
-    return [];
+    const detail = describe(err);
+    warn(`TDX 除权除息事件拉取失败 ${ticker}，本轮不做前复权:${detail}`);
+    return { events: [], error: detail };
   }
+}
+
+/** xdxr 事件拉取 → qfqAdjust 输入（market/code 从 ticker 推断：inferExchange
+ *  0=深 1=沪 对齐 pytdx 契约；code 为 6 位裸代码）。失败 → []（保留旧签名，
+ *  生产链用 fetchXdxrEventsOutcome 以区分「失败」与「无事件」）。 */
+export async function fetchXdxrEvents(client: TdxClient, ticker: string): Promise<XdxrEventLike[]> {
+  return (await fetchXdxrEventsOutcome(client, ticker)).events;
 }
 
 /** 日K + xdxr 事件 → qfq 前复权 bars。接线层负责格式转换：store 契约
@@ -176,10 +193,20 @@ export async function collectAll(
     fetchSnapshot(client, ticker),
     skipDaily ? Promise.resolve([]) : fetchDailyBars(client, ticker),
     fetchStockName(client, ticker, meta.get, meta.set),
-    skipDaily ? Promise.resolve([]) : fetchXdxrEvents(client, ticker),
+    skipDaily
+      ? Promise.resolve<XdxrFetchOutcome>({ events: [], error: null })
+      : fetchXdxrEventsOutcome(client, ticker),
   ]);
-  const qfq = skipDaily
-    ? { bars: [] as DailyBar[], reason: undefined as string | null | undefined }
-    : applyQfq(bars, xdxr);
+  let qfq: { bars: DailyBar[]; reason: string | null | undefined };
+  if (skipDaily) {
+    qfq = { bars: [], reason: undefined };
+  } else if (xdxr.error === null) {
+    qfq = applyQfq(bars, xdxr.events);
+  } else {
+    qfq = {
+      bars: bars.map((b) => ({ ...b })),
+      reason: `除权除息事件拉取失败（本轮未做前复权）：${xdxr.error}`,
+    };
+  }
   return { ticker, name, bars: qfq.bars, snapshot, capital: null, qfqReason: qfq.reason };
 }

@@ -226,14 +226,30 @@ async function fetchFullDailyBars(symbol: string, firstTradeDateSec: number): Pr
   let end = nowSec + 86_400; // 含今天(盘中/盘前 bar)
   for (;;) {
     const start = Math.max(end - _PAGE_WINDOW_SEC, first);
-    const r = chartResultOf(await fetchChartWindow(symbol, start, end));
-    if (r !== null) all.push(...barsFromChart(r));
+    const windowJson = await fetchChartWindow(symbol, start, end);
+    const r = chartResultOf(windowJson);
+    if (r === null) {
+      // 分页窗口遇 HTTP 200 error 壳/空 result 不能静默丢弃:丢一窗会让后续
+      // replaceDatas 用截断历史覆盖既有全量日K(旧实现只在 all 为空时挡住清空)。
+      const error = rec(rec(windowJson)['chart'])['error'];
+      const detail =
+        typeof error === 'object' && error !== null && typeof rec(error)['description'] === 'string'
+          ? (rec(error)['description'] as string)
+          : '无 result';
+      throw new YahooApiError(null, null, `Yahoo chart 分页窗口无效（${detail}）`);
+    }
+    all.push(...barsFromChart(r));
     if (start <= first) break;
     end = start;
   }
   const byDate = new Map<string, AdjCloseBar>();
   for (const b of all) byDate.set(b.date, b);
   const sorted = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  if (!sorted.length) {
+    // 全窗口无有效 bar(全 null 已在上方抛出;此处挡 result 存在但 bars 全空):
+    // 返回空序列会让 applyCollected 按「已复权」写 unadjusted:'' 清掉既有标记。
+    throw new YahooApiError(null, null, `Yahoo chart 全量日K为空（${symbol}）`);
+  }
   // 前复权在入库前完成(与 CN applyQfq 同位置同语义):store 里的日K即复权序列,
   // 指标/图表/store 三处不再各自复权。降级标志随结果上抛(§8.1:不复权不得静默)。
   return qfqAdjustByAdjClose(sorted);
@@ -526,7 +542,8 @@ export async function collectYahooPayload(
     profile,
     capital,
     skipDaily,
-    unadjusted: unadjustedReason,
+    // skipDaily 时省略字段:本轮没碰 bars,不得让 applyCollected 按「已复权」清标记。
+    ...(skipDaily ? {} : { unadjusted: unadjustedReason }),
   };
 }
 

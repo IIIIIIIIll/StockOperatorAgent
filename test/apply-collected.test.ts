@@ -3,9 +3,11 @@
 // (lastDataUpdate 三条路径、概览槽、name 回退、报告来源、meta 面)由各自的
 // webCollect / yahoo-collect / store-gates 测试继续钉,不在这里重复。
 import { describe, expect, it } from 'vitest';
+import type { TdxClient } from 'node-tdx-market';
 import { InMemoryStore } from '../src/store-memory.ts';
 import { applyCollectedToStore, type CollectedPayload } from '../src/webCollect.ts';
 import { applyYahooCollectedToStore, type YahooCollectedPayload } from '../src/yahoo/applyYahooCollectedToStore.ts';
+import { collectAll } from '../src/tdx/quoteClient.ts';
 
 const BAR = { date: '2026-11-25', open: 10, close: 11, high: 12, low: 9, volume: 1000, amount: 11_000 };
 
@@ -90,6 +92,60 @@ describe('applyCollected:A4 单一入库入口的跨链不变量', () => {
     store.setMeta('demo-data:600036', '1');
     applyCollectedToStore(store, cnPayload({ bars: [], skipDaily: true }));
     expect(store.getMeta('demo-data:600036')).toBe('1');
+  });
+
+  // R4-01:skipDaily 本轮没碰 bars,即使输入带 unadjusted:null 也不得清掉
+  // 既有未复权警告(旧实现会写空串)。
+  it('R4-01:skipDaily 忽略 unadjusted 字段(不清除既有未复权标记,两链)', () => {
+    const cn = new InMemoryStore();
+    applyCollectedToStore(cn, cnPayload({ qfqReason: '既有未复权原因' }));
+    applyCollectedToStore(cn, cnPayload({ bars: [], skipDaily: true, qfqReason: null }));
+    expect(cn.getMeta('unadjusted:600036')).toBe('既有未复权原因');
+
+    const yahoo = new InMemoryStore();
+    applyYahooCollectedToStore(yahoo, yahooPayload({ unadjusted: '既有未复权原因' }), 'hk');
+    applyYahooCollectedToStore(yahoo, yahooPayload({ bars: [], skipDaily: true, unadjusted: null }), 'hk');
+    expect(yahoo.getMeta('unadjusted:0700.HK')).toBe('既有未复权原因');
+  });
+
+  // R4-02:xdxr 拉取失败与「无事件」必须区分 —— 失败要进 qfqReason 并写成
+  // unadjusted: 标记,不能返回 qfqReason:null 冒充已复权。
+  it('R4-02:xdxr 拉取失败 → collectAll 返回 qfqReason 非空,入库写 unadjusted 标记', async () => {
+    const fakeClient = {
+      getQuote: async () => [{ price: 19000, high: 19600, low: 18900, open: 19500, volume: 1200, amount: 22800000 }],
+      getKline: async () => ({
+        bars: [
+          { time: new Date(2026, 6, 9, 15, 0), open: 20000, close: 20000, high: 20500, low: 19800, volume: 1000, amount: 20000000 },
+          { time: new Date(2026, 6, 10, 15, 0), open: 19500, close: 19000, high: 19600, low: 18900, volume: 1200, amount: 22800000 },
+        ],
+        count: 2,
+      }),
+      getStockList: async () => [{ code: '600036', name: '招商银行' }],
+      sendCommand: async () => {
+        throw new Error('xdxr 超时');
+      },
+    } as unknown as TdxClient;
+    const collected = await collectAll(fakeClient, '600036', { get: () => null, set: () => {} });
+    expect(collected.qfqReason).toContain('除权除息事件拉取失败');
+    expect(collected.bars[0].close).toBe(20); // 原样未复权
+    const store = new InMemoryStore();
+    applyCollectedToStore(store, { ...cnPayload({ bars: collected.bars, snapshot: collected.snapshot }), name: collected.name, qfqReason: collected.qfqReason });
+    expect(store.getMeta('unadjusted:600036')).toContain('除权除息事件拉取失败');
+  });
+
+  // backlog #2:畸形 Yahoo 载荷缺 capital/reports 不得让 applyCollected 直接
+  // 解引用抛 TypeError(webYahooCollect 注释承诺的字段级兜底)。
+  it('backlog#2:畸形 Yahoo payload 缺 capital/reports → 不抛错且不写坏 meta', () => {
+    const store = new InMemoryStore();
+    const malformed = {
+      ...yahooPayload(),
+      capital: null as unknown as YahooCollectedPayload['capital'],
+      reports: null as unknown as YahooCollectedPayload['reports'],
+    };
+    expect(() => applyYahooCollectedToStore(store, malformed, 'hk')).not.toThrow();
+    expect(store.getStock('0700.HK')).not.toBeNull();
+    expect(store.getMeta('yahoo-capital:0700.HK')).toBeNull();
+    expect(store.getPerformanceReports('0700.HK')).toEqual([]);
   });
 
   it('meta 面不串:CN 只写 f10:/capital:,HK/US 只写 yahoo-*(两链各自封闭)', () => {

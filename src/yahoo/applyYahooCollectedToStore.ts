@@ -42,7 +42,7 @@ export interface YahooCollectedPayload {
   skipDaily?: boolean;
   /** 前复权降级原因（§8.1）：非 null ⇒ bars 为**未复权**原值，写入
    *  `unadjusted:` meta，由 pipeline 块 1 显式警；null ⇒ 已复权，清除旧标记。
-   *  skipDaily 时为 null（bars 未更新，不改既有标记语义）。 */
+   *  skipDaily 时缺省（undefined，bars 未更新，不改既有标记语义）。 */
   unadjusted?: string | null;
   /** 股本（股）：composeYahooOverview 的 capital；缺失 → NaN 字段。 */
   capital: YahooCapital;
@@ -87,7 +87,8 @@ export function applyYahooCollectedToStore(
     reports: payload.reports,
     capital: payload.capital,
     profile: payload.profile,
-    unadjusted: payload.unadjusted,
+    // skipDaily 本轮没碰 bars:即使代理载荷带 null 也不得清既有未复权标记。
+    unadjusted: payload.skipDaily === true ? undefined : payload.unadjusted,
     now,
   });
 }
