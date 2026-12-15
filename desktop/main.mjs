@@ -75,7 +75,8 @@ let mainWindow = null; // BrowserWindow ref; focused by 'second-instance' below
 let settingsKeyB64 = null;
 
 /** 32 字节设置加密 key:优先读 OS 安全存储封装的 <userData>/settings-key.bin,
- *  不存在则生成。可直接返回内存里的 base64 —— 只有密文会落到磁盘。
+ *  不存在(ENOENT)则生成。其他读取/解密错误保留原文件并返回 null,不覆盖旧 key。
+ *  可直接返回内存里的 base64 —— 只有密文会落到磁盘。
  *  用异步 API(Electron 45 起 isEncryptionAvailable/encryptString/decryptString
  *  均已 deprecated)。 */
 async function loadOrCreateSettingsKey() {
@@ -97,8 +98,16 @@ async function loadOrCreateSettingsKey() {
       }
     }
     return result;
-  } catch {
-    /* 不存在/换机后解不开 → 重建(旧设置文件解不开，按无设置处理，见 child) */
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    // R4-31:仅「密钥文件不存在」(ENOENT)才重建。EACCES/EIO 等瞬时读错误或解密失败
+    // 一律保留原文件并返回 null —— 重建会覆盖旧 key,让既有设置永久解不开。
+    if (code !== 'ENOENT') {
+      console.error(
+        `[main] 读取或解密设置 key 失败(保留原文件,不重建): ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
   }
   const keyB64 = randomBytes(32).toString('base64');
   try {
@@ -414,23 +423,42 @@ function createWindow(port) {
 
 // --- app lifecycle -----------------------------------------------------------
 
-app.whenReady().then(async () => {
-  if (!gotSingleInstanceLock) return; // lock loser: app.quit() already requested — never mkdir/spawn
-  const userData = app.getPath('userData');
-  const storeDir = path.join(userData, 'store');
-  const settingsDir = path.join(userData, 'settings');
-  const logDir = path.join(userData, 'logs');
-  for (const dir of [storeDir, settingsDir, logDir]) mkdirSync(dir, { recursive: true });
+app
+  .whenReady()
+  .then(async () => {
+    if (!gotSingleInstanceLock) return; // lock loser: app.quit() already requested — never mkdir/spawn
+    const userData = app.getPath('userData');
+    const storeDir = path.join(userData, 'store');
+    const settingsDir = path.join(userData, 'settings');
+    const logDir = path.join(userData, 'logs');
+    for (const dir of [storeDir, settingsDir, logDir]) mkdirSync(dir, { recursive: true });
 
-  settingsKeyB64 = await loadOrCreateSettingsKey();
-  spawnChild(storeDir, settingsDir, logDir);
-  registerIpc();
+    settingsKeyB64 = await loadOrCreateSettingsKey();
+    spawnChild(storeDir, settingsDir, logDir);
+    registerIpc();
 
-  try {
-    await waitChildReady(CHILD_READY_TIMEOUT_MS);
-  } catch (err) {
-    console.error(`[main] ${err.message}`);
-    if (child) {
+    try {
+      await waitChildReady(CHILD_READY_TIMEOUT_MS);
+    } catch (err) {
+      console.error(`[main] ${err.message}`);
+      if (child) {
+        try {
+          child.kill();
+        } catch {
+          /* already gone */
+        }
+      }
+      app.exit(1);
+      return;
+    }
+    createWindow(childPort);
+  })
+  .catch((err) => {
+    // R4-15:启动链抛错必须记日志并退出,否则变成无窗口、无日志的 unhandled rejection。
+    console.error(
+      `[main] 启动失败: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+    );
+    if (child && child.exitCode === null && child.signalCode === null) {
       try {
         child.kill();
       } catch {
@@ -438,10 +466,7 @@ app.whenReady().then(async () => {
       }
     }
     app.exit(1);
-    return;
-  }
-  createWindow(childPort);
-});
+  });
 
 app.on('window-all-closed', () => {
   // macOS keeps the app (and its backend child) alive with no windows so the

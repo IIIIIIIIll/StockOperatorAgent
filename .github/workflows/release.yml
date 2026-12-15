@@ -117,10 +117,15 @@ jobs:
           verify "app/app.json"            "$(node -p "JSON.parse(require('fs').readFileSync('app/app.json','utf8')).expo.version")"
           # P2(评审 2026-11-19):三份 lockfile 的自身 version 曾停在 1.0.0,而清单
           # 已是 1.0.4 —— 只改 package.json 不改 lockfile 的发版习惯会让「装的是哪版」
-          # 在审计里说不清。这里与清单同源比对(只比顶层 version,不碰依赖)。
+          # 在审计里说不清。这里与清单同源比对(不碰依赖)。
+          # R4-33:每份 lockfile 同时校验顶层 version 与 packages[""].version ——
+          # 只比顶层会漏掉 npm 实际读取的 root package 条目。
           verify "package-lock.json"        "$(node -p "JSON.parse(require('fs').readFileSync('package-lock.json','utf8')).version")"
+          verify "package-lock.json packages[''].version" "$(node -p "JSON.parse(require('fs').readFileSync('package-lock.json','utf8')).packages[''].version")"
           verify "desktop/package-lock.json" "$(node -p "JSON.parse(require('fs').readFileSync('desktop/package-lock.json','utf8')).version")"
+          verify "desktop/package-lock.json packages[''].version" "$(node -p "JSON.parse(require('fs').readFileSync('desktop/package-lock.json','utf8')).packages[''].version")"
           verify "app/package-lock.json"    "$(node -p "JSON.parse(require('fs').readFileSync('app/package-lock.json','utf8')).version")"
+          verify "app/package-lock.json packages[''].version" "$(node -p "JSON.parse(require('fs').readFileSync('app/package-lock.json','utf8')).packages[''].version")"
 
   # S1(1.0.0 评审):与 ci.yml 同款密钥扫描。故意与 chart:check 重复 ——
   # 「tag 提交在 master 上」已经保证 ci.yml 跑过一遍,但发版路径自己再做一次
@@ -517,29 +522,16 @@ jobs:
           # 硬写在本模板里，而没人会在发布后回头检查它 —— 于是 1.0.4 / 1.0.5 / 1.0.6
           # 三次发布的 Release 页面都挂着 1.0.3 的日志。占位文案比“看起来完整的旧文案”
           # 安全：漏写是看得见的。
+          # R4-33 复验:上一轮模板仍残留 1.0.7 的亿信变更日志,现彻底改为中性占位,
+          # 下次打 tag 不会把旧版说明发出去。
           body: |
             本 Release 由 tag `${{ github.ref_name }}` 自动构建，挂载桌面安装包与 Android APK。
 
             ## 本次变更
 
-            ### 亿信 Fin 开放平台：能力面扩面
+            <!-- 占位：每次发版前改写本节，勿累积历史；见 README「发布说明」。 -->
 
-            - **新增产业图谱问数**（`billions_industry_graph`）：查企业供应链上下游、产能产量、经营指标，返回结构化表格。适用于网页检索答不了的产业链问题。
-            - **新增实体抽取对齐**（`billions_entity`）：从文本识别 11 类金融实体，并对齐到股票代码（wind_code）与申万行业分类。
-            - **检索源 7 → 18**：新增市场传闻（`rumour`）与 9 个社交平台（微博 / 知乎 / 微信公众号 / Reddit / Threads / Telegram / Instagram / 皮皮虾 / Lemon8）。
-            - **全文获取**：新增关键词校验、图像临时链接、分页（此前长文只能截断，现在可续读）。
-
-            ### 修复
-
-            - **金融问数改档**：fast 档匹配不到模板库时，上游会提示改 deep；旧版把这条提示当普通失败丢掉。现在按上游错误码自动补试一次 deep。
-            - **代理超时**：同源代理原用 25s 全局超时，会把深档等合法长请求提前撞断（表现为 504）。已改为按接口取超时。
-            - **错误信息**：上游两种错误体（网关拒绝 / 业务失败）的原因不再被降级成一句“HTTP 403”。
-
-            ### 变更与移除（请留意）
-
-            - **「亿信 · 社交平台」开关已移除**：`billions_twitter` 与 `billions_search` 的社交源重复，且走另一个计费指标。社交检索请用「亿信 · 搜索」并选择对应 platform。信息面分析师获取社交素材的路径不受影响。
-            - **研报/纪要全文入口已移除**：实测当前套餐下这两类来源的全文取文返回 403，已从工具参数中剪除，避免模型发起注定失败的调用。公告全文与网页抓取不受影响。
-            - 设置面板新增「产业图谱」「实体抽取」两个开关与对应调用上限（默认各 2 次）。
+            待填写。
 
             ## 安装与签名提示
 
