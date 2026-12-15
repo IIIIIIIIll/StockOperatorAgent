@@ -145,8 +145,8 @@ Actions artifact 供自测。
    git push origin master --tags
    ```
 
-4. 打开仓库 **Actions** 页确认 `release` 工作流（`test` + `desktop` + `android`
-   + `publish`）全绿；tag 推送会自动在 **Releases** 页创建 Release 并挂载产物
+4. 打开仓库 **Actions** 页确认 `release` 工作流（`test` + `secret-scan` + `desktop`
+   + `android` + `publish`）全绿；tag 推送会自动在 **Releases** 页创建 Release 并挂载产物
    （私有仓库的 Release 资产需登录 GitHub 后下载）。
 
 ### 产物清单

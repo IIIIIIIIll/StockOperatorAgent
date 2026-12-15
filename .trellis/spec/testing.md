@@ -42,14 +42,25 @@ paths:
   simulating `window.__soaDesktop`; `vi.unstubAllGlobals()` in `afterEach`;
   `until(cond, what)` polling helper for queue-async assertions (no timer
   races).
-- **Static invariant tests** (`architecture.test.ts`): read source with
-  `node:fs` and assert text-level contracts (no `node:` imports in `src/`
-  except `store-node.ts`; no `react-native` imports; `better-sqlite3` type-only
-  outside `src/store.ts`/probes; no DOM-name `declare global`; meta-key
-  literals banned outside `src/metaKeys.ts` + `app/data/demo.json`; `process.env`
-  reads only via `src/env.ts` + EXPO_PUBLIC direct access, writes banned; no
-  `app/lib/log` relative-import regression). New `src/` modules that violate a
-  whitelist fail the suite.
+- **Static invariant tests** (`architecture.test.ts`, 16 contracts): read
+  source with `node:fs` and assert text-level contracts — 1 no `node:` imports
+  in `src/` except `store-node.ts`; 2 no `react-native` imports; 3
+  `better-sqlite3` type-only outside `src/store.ts`/probes and no `Store` value
+  import; 4 no DOM-name `declare global`; 5 meta-key literals banned outside
+  `src/metaKeys.ts` + `app/data/demo.json` (demo:f10, f10/capital/name/
+  yahoo-profile/yahoo-annual/unadjusted/overview-stale/demo-data templates,
+  600036); 6 `process.env` writes banned, reads only via `src/env.ts` or direct
+  `process.env.EXPO_PUBLIC_*` member access (no `envValue('EXPO_PUBLIC_…')`);
+  7 no `app/lib/log` relative-import regression; 8 root `package.json` keeps
+  `string_decoder` for the Android release bundle; 9 unadjusted/stale markers
+  single-sourced across prompt and UI; 10 UI screens/components do not import
+  `pipeline.ts`/`gates.ts`; 11 prompt assembly does not touch `StoreLike`
+  (readers via `storeInputs.ts`); 12 roles do not prefetch data (only
+  `events.ts`); 13 prompt assembly does not read the clock (`today` required);
+  14 roles do not read the clock (events applies the business-day rollback);
+  15 `runHistory.ts` only type-imports `events.ts`; 16 LLM transport has a
+  single implementation (`src/llm.ts`, no `/llm-proxy` in presentation). New
+  `src/` modules that violate a whitelist fail the suite.
 - **Vitest API**: `describe`/`it`/`expect`, `vi` (stubs, `unstubAllGlobals`),
   `describe.skipIf` for live suites. Assertions are behavioral (semantics,
   payload shapes, byte-exact line formats), not incidental implementation text.

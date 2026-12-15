@@ -69,8 +69,8 @@ graph never breaks:
   placeholder (`（通达信 MCP 查询失败：...）` / `（通达信 MCP 查询异常，跳过${ticker}的实时情报）`),
   never raise.
 - `src/billionsTools.ts`: `cappedCall` try/catch -> `warn` + placeholder text;
-  call-cap exceeded -> placeholder (search 3 / twitter 2 / fetch 3, default in
-  `BILLIONS_DEFAULT_MAX`); summarizers return `（亿信...失败：无返回结果）`
+  call-cap exceeded -> placeholder (search 3 / fetch 3 / graph 2 / entity 2,
+  default in `BILLIONS_DEFAULT_MAX`); summarizers return `（亿信...失败：无返回结果）`
   placeholders; url scheme check -> `（亿信全文抓取失败：url 仅支持 http(s) 协议）`.
 - `src/webSearch.ts` / `src/agents.ts` 预抓: DDG failure/empty ->
   `（联网搜索失败：...）` / `【...无返回结果】`; `_prefetch` degrades per-source,

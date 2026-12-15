@@ -93,16 +93,17 @@ paths:
   enabled）。与 TDX MCP 不同：TDX MCP 在调用时判定，二者都是图级可逆开关。
 - **亿信工具绑定**：src/billionsTools.ts 工厂各自按 `billionsEnabled(cap)`
   判定（关 → 不绑定）；**每次 run 调用上限**（闭包计数器）：maxCallsByCap
-  注入（settings.caps 接线）> env `BILLIONS_{SEARCH,TWITTER,FETCH}_MAX_CALLS`
-  > 默认 3/2/3（BILLIONS_DEFAULT_MAX 单源）——超限返回占位提示、不再发真实
+  注入（settings.caps 接线）> env `BILLIONS_{SEARCH,FETCH,GRAPH,ENTITY}_MAX_CALLS`
+  > 默认 3/3/2/2（`BILLIONS_DEFAULT_MAX` 单源）——超限返回占位提示、不再发真实
   请求，防 15 轮工具循环烧配额。未配置 BILLIONS_API_KEY 时行为同「关」
-  （key 约束单点在 billionsCapEnabled）。
+  （key 约束单点在 billionsCapEnabled）。`billions_twitter` 与 `TWITTER`
+  能力闸已删（13-12 去重）。
 - **信息面分析师条件接线**：有效条件 = `informationAnalystEnabled()`
   （src/committee.ts 单点）= `billionsEnabled('ANALYST') &&
-  (billionsEnabled('SEARCH') || billionsEnabled('TWITTER') ||
-  webSearchEnabled())`；开 → 注册 `information_analyst` 节点 + START 边 +
-  trader 第 4 入边（4 专家并行，4 阶段墙钟不变）；关 → 完全不注册（条件接线
-  非占位节点，图与关态逐字节一致）。无 key + web 开 → 预抓走 DDG 回退
+  (billionsEnabled('SEARCH') || webSearchEnabled())`；开 → 注册
+  `information_analyst` 节点 + START 边 + trader 第 4 入边（4 专家并行，
+  4 阶段墙钟不变）；关 → 完全不注册（条件接线非占位节点，图与关态逐字节
+  一致）。无 key + web 开 → 预抓走 DDG 回退
   （见 agents spec 信息面分析师段）。信息面报告经 State key
   `information_analysis` 插值进 trader/manager 查询（src/agents.ts
   `infoSection` 条件段 = `ROLE_SPECS` 里 `omitPromptIfEmpty: true` 那条，缺失时

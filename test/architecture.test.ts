@@ -1,4 +1,4 @@
-// 架构静态断言(design.md 契约 3 的 7 条)—— 读源码文本,零运行时依赖。
+// 架构静态断言(design.md 契约 3 的 7 条 + 后续 9 条,共 16 条)—— 读源码文本,零运行时依赖。
 // 目的:把"隐形约定"(08-16-modularity-audit 结论)变成可执行回归门,防 bundle
 // 污染(node:/react-native/better-sqlite3 值 import)、防 meta 键名漂移、防
 // process.env 直读扩散、防旧 app/lib/log 双入口回潮。
@@ -292,10 +292,22 @@ describe('契约 4:src 无 declare global 含 DOM 全局名(允许自定义名)'
 // - app/data/demo.json:demo 数据集文件(ticker 数据本身,非代码字面量)。
 // 断言:src/app 其余文件不得再裸写这些跨会话持久化键(键漂移 → 旧数据读不到)。
 const META_WHITELIST: Whitelist = { 'src/metaKeys.ts': true, 'app/data/demo.json': true };
-const META_PATTERNS = [/demo:f10/, /f10:\$\{/, /capital:\$\{/, /name:\$\{/, /600036/];
+// yahoo-capital:${t} 已由 /capital:\$\{/ 子串覆盖；补齐其余五个模板（R4-20）。
+const META_PATTERNS = [
+  /demo:f10/,
+  /f10:\$\{/,
+  /capital:\$\{/,
+  /name:\$\{/,
+  /yahoo-profile:\$\{/,
+  /yahoo-annual:\$\{/,
+  /unadjusted:\$\{/,
+  /overview-stale:\$\{/,
+  /demo-data:\$\{/,
+  /600036/,
+];
 
 describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo.json 白名单)', () => {
-  it('src/app 其余文件禁裸写 demo:f10 / f10:${ / capital:${ / name:${ / 600036', () => {
+  it('src/app 其余文件禁裸写 demo:f10 / f10:${ / capital:${ / name:${ / yahoo-profile:${ / yahoo-annual:${ / unadjusted:${ / overview-stale:${ / demo-data:${ / 600036', () => {
     const files = [...SRC_TS, ...APP_TS, 'app/data/demo.json'].filter((f) => fs.existsSync(f));
     const violations = scan(
       files,
@@ -304,6 +316,17 @@ describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo
     );
     expect(violations, 'meta 键与 demo ticker 一律经 src/metaKeys.ts 引用(键名单源)').toEqual([]);
   });
+
+  it('每个 meta 键模板正例均被 META_PATTERNS 命中(防正则漏项)', () => {
+    const samples = [
+      'demo:f10', 'f10:${t}', 'capital:${t}', 'yahoo-capital:${t}',
+      'yahoo-profile:${t}', 'yahoo-annual:${t}', 'name:${t}', 'unadjusted:${t}',
+      'overview-stale:${t}', 'demo-data:${t}', '600036',
+    ];
+    for (const sample of samples) {
+      expect(META_PATTERNS.some((p) => p.test(sample)), `未命中: ${sample}`).toBe(true);
+    }
+  });
 });
 
 // ─── 断言 6:process.env 零写入;读取仅 src/env.ts + EXPO_PUBLIC 直读 ────────
@@ -311,18 +334,18 @@ describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo
 // - src/env.ts:envValue 守卫单点(契约 2,自 log.ts 提升;typeof process 守卫,
 //   web 无 process 返回 undefined)。src 下非 EXPO_PUBLIC 读取一律经它。
 // - process.env.EXPO_PUBLIC_* 直接成员访问:任意文件豁免(babel-preset-expo
-//   只静态内联**直接成员访问**,别名读取逃逸 → release 运行时缺失;现行九处:
-//   settings.ts loadSettings / webSearch.defaultSearcher / deviceCollect.
-//   DEVICE_TDX_HOSTS / 08-28 S6 客户端 token 接线:webCollect.collectViaProxy /
-//   webYahooCollect.collectYahooViaProxy / webSearch.makeProxySearcher /
-//   llm.createLlm / llm.probeLlmReachability / log.makeReporter
-//   (EXPO_PUBLIC_SOA_ACCESS_TOKEN)——env.ts 头注释同述)。其余任意读取 = 违规。
+//   只静态内联**直接成员访问**,别名读取逃逸 → release 运行时缺失;现行直接
+//   读取点(2026-12-15):llm.ts×2 / mcp.ts / news/googleNews.ts / webCollect.ts /
+//   yahoo/webYahooCollect.ts / billionsClient.ts / log.ts×2
+//   (EXPO_PUBLIC_LOG_ENDPOINT、EXPO_PUBLIC_SOA_ACCESS_TOKEN)/ webSearch.ts×2 /
+//   tdx/deviceCollect.ts;另 app/lib/settings.ts 3 键)。其余任意读取 = 违规；
+//   `envValue('EXPO_PUBLIC_…')` 动态查表同样逃逸内联(契约 6 增禁,R4-17)。
 // - 扫描面 = src/**/*.ts + app/**/*.{ts,tsx}(metro 图可达代码)。app/*.mjs 与
 //   app/lib/*.cjs(server.mjs / logs-server.cjs 等)是 Node-only 服务端基建,
 //   不入 metro 图,读 PORT/HOST/SOA_LOG_DIR 属合法 Node 配置,不在断言面。
 const ENV_SINGLE_POINT: Whitelist = { 'src/env.ts': true };
 
-describe('契约 6:process.env 零写入;读取仅 src/env.ts + EXPO_PUBLIC 直读白名单', () => {
+describe('契约 6:process.env 零写入;读取仅 src/env.ts + EXPO_PUBLIC 直读', () => {
   it('process.env 赋值/delete 零处(src+app TS/TSX)', () => {
     const violations = scan(
       [...SRC_TS, ...APP_TS],
@@ -345,6 +368,15 @@ describe('契约 6:process.env 零写入;读取仅 src/env.ts + EXPO_PUBLIC 直�
       (f) => f in ENV_SINGLE_POINT,
     );
     expect(violations, 'process.env 读取收敛到 src/env.ts envValue 单点(EXPO_PUBLIC_* 直接成员访问除外)').toEqual([]);
+  });
+
+  it("envValue('EXPO_PUBLIC_*') 动态读取同样违规(babel 无法内联)", () => {
+    const violations = scan(
+      [...SRC_TS, ...APP_TS],
+      (t) => /envValue\(\s*['"`]EXPO_PUBLIC_/.test(t),
+      (f) => f in ENV_SINGLE_POINT,
+    );
+    expect(violations, 'EXPO_PUBLIC_* 必须是直接成员访问 process.env.EXPO_PUBLIC_*;envValue 查表逃逸 babel 静态内联').toEqual([]);
   });
 });
 

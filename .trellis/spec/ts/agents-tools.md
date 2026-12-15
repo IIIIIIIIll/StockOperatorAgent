@@ -29,7 +29,8 @@ paths:
   后为空 → logError 后以两态占位文案替代 response.content(「搜索轮数已用尽，
   未能生成最终回答」/「（本轮未产出结论）」,常量导出于 toolLoop 单源),
   messages 保持真实轨迹;`closingFallback` 标记随结果返回,completeWithTools
-  据此把 roleStatus 终态置 'retry'(不再无条件 'done'),轮内早退的空串报告
+  据此把 roleStatus 终态置 `conclusive ? 'done' : 'degraded'`（不再无条件
+  'done'；'retry' 只用于轮内回滚/LLM 重试的在途复位）,轮内早退的空串报告
   同样占位。
 - 每轮(含收尾轮)改 `streamWithRetry` 流式;轮末 `tool_calls` 非空 →
   `onReset()` 回滚该轮已流出文本(UI 经 roleStatus 'retry' 清 partial);
@@ -44,15 +45,17 @@ paths:
 
 TS 是最终唯一实现,各能力必须有**生产接线点**(防"开关存在但无效果"):
 
-- **亿信(billions)**:`src/billionsClient.ts`(REST 4 端点,对齐 Python
+- **亿信(billions)**:`src/billionsClient.ts`(REST 端点,对齐 Python
   client.py:POST + X-API-KEY、BillionsApiError 归一化、不重试、超时档位
   fin_db 120s / search+twitter 25/70/120 / fetch 90s)+
-  `src/billionsTools.ts`(search/twitter/fetch 三件套 LLM 工具,开关关/
-  无 key → undefined 不绑定,调用硬上限 search 3 / twitter 2 / fetch 3,
-  env `BILLIONS_{CAP}_MAX_CALLS` 可覆盖;settings.caps 三值经
-  `assembleTools` → `maxCallsByCap` 注入**优先于 env**,非法值(NaN/<=0/
-  非数字)回退 env/默认)+ agents.ts 信息面分析师预抓(三源
-  announcement/report/web + twitter)。**key 在 web 端 localStorage**:
+  `src/billionsTools.ts`(search/fetch/graph/entity 四件套 LLM 工具，
+  `billions_twitter` 已删；开关关/无 key → undefined 不绑定,调用硬上限
+  search 3 / fetch 3 / graph 2 / entity 2（`BILLIONS_DEFAULT_MAX` 单源）,
+  env `BILLIONS_{CAP}_MAX_CALLS` 可覆盖;settings.caps 四值
+  `searchMax/fetchMax/graphMax/entityMax` 经 `assembleTools` →
+  `maxCallsByCap` 注入**优先于 env**,非法值(NaN/<=0/非数字)回退 env/默认)+
+  agents.ts 信息面分析师预抓(公告/研报/新闻/传闻 + twitter 节，跟随
+  SEARCH 闸)。**key 在 web 端 localStorage**:
   客户端/工具经 `apiKey` 构造注入(不读 process.env——Metro 不内联非
   EXPO_PUBLIC 变量)。接线(U13 抽取后编排进 app/lib/analysisController,
   App.tsx 为纯渲染层不再接线):app/lib/runner.ts `makeBillionsIntel`(intel
@@ -63,7 +66,10 @@ TS 是最终唯一实现,各能力必须有**生产接线点**(防"开关存在�
   events.ts RunOptions → committee `deps.billionsClient`(informationAnalyst
   工厂透传)→ 分析师构造第 5 参;缺省 → 分析师内部无 key client 回退,
   亿信路径静默关闭、DDG 兜底)。**安全**:key 仅存 client
-  私有字段——不落日志、不经服务端代理(浏览器端直连现状,不新增代理路由)。
+  私有字段——不落日志。web 端经同源 `/billions-proxy` 转发（`makeProxyBillionsFetch`，
+  服务端固定 host `https://openapi.billionsintelligence.com` + path 白名单，
+  只透传 `x-api-key/content-type/accept` 白名单头，响应体 8MB 上限；S6 远程
+  模式下额外附 `x-soa-token`，该头不转给上游）；Node/RN 直连。
 - **降级措辞单源**(`src/degradation.ts`,2026-11-26 §9.4):同类失败的文案不得各写
   一遍。按**失败类别**取构造函数:
   `sourceFailureText(label,detail)` = `【<label>检索失败】<detail>`;

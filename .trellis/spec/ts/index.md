@@ -34,7 +34,7 @@ paths:
   契约,平台中立)。
 - `desktop/` — Electron 壳(main.mjs/preload.cjs/child.mjs,独立 package)。
 - `tools/*.mts` — Node 探针/构建脚本;`test/*.test.ts` — vitest 套件(含
-  architecture.test.ts 八条架构断言)。
+  architecture.test.ts 16 条架构断言)。
 - `app/assets/*.png` — 应用图标/启动图;居中校验与修正用
   `node app/scripts/recenter-icons.mjs [--dry]`(取字形包围盒移到画布中心,亚像素
   双线性重采样,自带 before/after 偏移打印)。**注意**:2026-11-22 实测 icon.png /
@@ -49,14 +49,14 @@ paths:
 
 ## 开发前检查(动 TS 层代码前)
 
-1. 改 src 模块 → 不违反 `test/architecture.test.ts` 八条断言(下表)。
+1. 改 src 模块 → 不违反 `test/architecture.test.ts` 16 条断言(下表)。
 2. 新增日志调用 → 一律经 `src/log.ts`(全端统一出口,禁第二出口)。
 3. 新增 meta 键/演示 ticker → 进 `src/metaKeys.ts` 单源,禁裸字面量。
 4. 读 env → 经 `src/env.ts` `envValue`;写 env → 禁止;EXPO_PUBLIC_* 仅直接成员访问。
 5. 平台判定 → `src/log.ts` `detectPlatform()`,不手写 typeof 链。
 6. 涉及图表/采集/桌面/CI → 先读对应主题文件(路由表)。
 
-## 架构断言(test/architecture.test.ts,8 条)
+## 架构断言(test/architecture.test.ts,16 条)
 
 | # | 契约 | 白名单 |
 |---|------|--------|
@@ -64,10 +64,18 @@ paths:
 | 2 | src 禁 react-native import(平台纯净) | 无 |
 | 3 | better-sqlite3 仅 type import;Store 值 import 禁 | store.ts + tools/probe.mts + test/* |
 | 4 | src 无 declare global 含 DOM 全局名 | 自定义名(如 __SOA_DEBUG)允许 |
-| 5 | src+app 禁 meta 键裸字面量 | metaKeys.ts + app/data/demo.json |
-| 6 | process.env 零写入;读取仅 env.ts + EXPO_PUBLIC_* 直读 | env.ts + 直读白名单 |
+| 5 | src+app 禁 meta 键裸字面量(含 yahoo-profile/yahoo-annual/unadjusted/overview-stale/demo-data 模板) | metaKeys.ts + app/data/demo.json |
+| 6 | process.env 零写入;读取仅 env.ts + EXPO_PUBLIC_* 直接成员访问;禁 `envValue('EXPO_PUBLIC_…')` | env.ts + 直接成员访问豁免 |
 | 7 | app 禁 lib/log 相对 import 回潮 | 无(日志统一 src/log.ts) |
 | 8 | Android release bundle 的 node 内建垫依赖在根 package.json 显式声明 | 根 package.json |
+| 9 | 前复权降级标记须在提示词与 UI 两渲染面间单源(DataScreen 不拼 meta 键) | src/degradation.ts 措辞单源 |
+| 10 | 展示层(app/screens+components)不得直接 import pipeline/gates | 无 |
+| 11 | 提示词组装不得直接读仓储(无 StoreLike/store.*;读取单源 storeInputs) | src/storeInputs.ts |
+| 12 | 角色不得自己拓数据(prefetch 发起位唯一 events.ts) | 无 |
+| 13 | 提示词组装不得读时钟(PipelineDeps.today 必填,无 marketToday) | 无 |
+| 14 | 角色不得读时钟(agents 不 import gates;events 唯一施加业务日回溯) | 无 |
+| 15 | 归档记录形状由 FR8 自己定义(runHistory 对 events 仅 import type) | 无 |
+| 16 | LLM 传输单点(展示面/装配根无 /llm-proxy;探测实现住 src/llm.ts) | src/llm.ts |
 
 ## 主题文件路由
 
