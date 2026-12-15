@@ -70,10 +70,12 @@ function isLoopbackBindHost(h) {
   return isLoopbackHostHeader(h);
 }
 
-/** S2：Origin 允许列表 —— 仅接受 无 Origin / null / 本站 origin。 */
+/** S2 / R4-16：Origin 允许列表 —— 仅接受 无 Origin / 本站 origin。
+ *  `Origin: null`（沙箱 iframe / file:// 上下文）不再放行：旧客户端不发
+ *  Sec-Fetch-Site 时，沙箱 iframe 可借 null 绕过 Origin 门访问本地代理。 */
 function isOriginAllowed(req) {
   const origin = req.headers?.origin;
-  if (origin === undefined || origin === null || origin === 'null') return true;
+  if (origin === undefined || origin === null) return true;
   const host = req.headers?.host;
   if (typeof host !== 'string' || host === '') return false;
   const o = String(origin).toLowerCase();

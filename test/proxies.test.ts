@@ -425,6 +425,36 @@ describe('proxies.cjs /llm-proxy(C2 SSRF)', () => {
     expect(h200['X-Content-Type-Options']).toBe('nosniff');
     expect(h200['Cache-Control']).toBe('no-store');
   });
+
+  it('R4-29:流式转发尊重 res.write() 背压 —— 返回 false 后等 drain 再写下一块', async () => {
+    const base = fakeRes();
+    const writes: string[] = [];
+    let drainCb: (() => void) | undefined;
+    const res = Object.assign(base, {
+      write(chunk: unknown) {
+        writes.push(String(chunk));
+        return writes.length > 1; // 第一块返 false(触发背压),释放后第二块 true
+      },
+      once(event: string, cb: () => void) {
+        if (event === 'drain') drainCb = cb;
+      },
+    });
+    const chunks = [Buffer.from('data: 1\n\n'), Buffer.from('data: 2\n\n')];
+    const upstream = {
+      status: 200,
+      headers: { get: (name: string) => (name === 'content-type' ? 'text/event-stream' : null) },
+      body: (async function* () {
+        for (const c of chunks) yield c;
+      })(),
+    };
+    const p = handleLlmProxy(fakeReq(JSON.stringify({ base: 'https://8.8.8.8/v1', model: 'm' })), res, async () => upstream);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(drainCb, 'write() 返 false 后必须注册 drain 监听').toBeTypeOf('function');
+    expect(writes).toEqual(['data: 1\n\n']); // 未 drain 前不得写第二块
+    drainCb!();
+    await p;
+    expect(writes).toEqual(['data: 1\n\n', 'data: 2\n\n']);
+  });
 });
 
 describe('proxies.cjs F30(畸形 req.url → 400 不崩)', () => {
@@ -647,6 +677,38 @@ describe('handleWebSearch q 校验(08-16-desktop-app:多词查询须放行)', ()
 
   it('控制字符 → 400', async () => {
     expect(await statusFor('/web-search?q=' + encodeURIComponent('abc\ndef'))).toBe(400);
+  });
+});
+
+describe('proxies.cjs /web-search region 白名单(旧 bug #4)', () => {
+  it('缺省/合法 region 透传 _ddg 第二参;非法 region → 400 不触 _ddg', async () => {
+    const seen: Array<{ q: string; region: string }> = [];
+    const ddg = async (q: string, region?: string) => {
+      seen.push({ q, region: region ?? '' });
+      return [];
+    };
+    const cases: Array<[string, string]> = [
+      ['/web-search?q=x', 'cn-zh'],
+      ['/web-search?q=x&region=cn-zh', 'cn-zh'],
+      ['/web-search?q=x&region=hk-tc', 'hk-tc'],
+      ['/web-search?q=x&region=us-en', 'us-en'],
+    ];
+    for (const [url, expected] of cases) {
+      const res = fakeRes();
+      await proxies.handleWebSearch({ url }, res, ddg);
+      expect(res.calls[0]?.status, url).toBe(200);
+      expect(seen[seen.length - 1], url).toEqual({ q: 'x', region: expected });
+    }
+    for (const bad of ['xx-yy', 'cn-zh&foo=1', 'CN-ZH', 'hk-tc ']) {
+      const res = fakeRes();
+      let called = false;
+      await proxies.handleWebSearch({ url: `/web-search?q=x&region=${encodeURIComponent(bad)}` }, res, async () => {
+        called = true;
+        return [];
+      });
+      expect(res.calls[0]?.status, bad).toBe(400);
+      expect(called, bad).toBe(false);
+    }
   });
 });
 describe('proxies.cjs /yahoo-collect gate(E9:isYahooMarket 与 yahooMarketOfTicker 单源)', () => {

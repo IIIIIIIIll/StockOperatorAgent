@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HumanMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
 import {
@@ -56,6 +56,31 @@ describe('DDG html 解析(免 key 联网搜索,对齐 Python ddgs)', () => {
   it('无 snippet 的条目 → 空摘要', () => {
     const html = '<a class="result__a" href="https://x/1">标题</a>';
     expect(parseDdgHtml(html)[0].snippet).toBe('');
+  });
+
+  it('old #5:前一条缺 result__snippet 时摘要不错位（按节点顺序而非全局下标配对）', () => {
+    const html = `
+      <a class="result__a" href="https://x/1">第一条</a>
+      <a class="result__a" href="https://x/2">第二条</a>
+      <a class="result__snippet" href="...">第二条摘要</a>
+      <a class="result__a" href="https://x/3">第三条</a>
+      <a class="result__snippet" href="...">第三条摘要</a>
+    `;
+    expect(parseDdgHtml(html).map((r) => [r.title, r.snippet])).toEqual([
+      ['第一条', ''],
+      ['第二条', '第二条摘要'],
+      ['第三条', '第三条摘要'],
+    ]);
+  });
+
+  it('old #5:摘要节点在标题前 → 不归属任何条目;同一条目重复摘要只取首条', () => {
+    const html = `
+      <a class="result__snippet" href="...">孤立摘要</a>
+      <a class="result__a" href="https://x/1">标题</a>
+      <a class="result__snippet" href="...">首条摘要</a>
+      <a class="result__snippet" href="...">重复摘要</a>
+    `;
+    expect(parseDdgHtml(html).map((r) => [r.title, r.snippet])).toEqual([['标题', '首条摘要']]);
   });
 });
 
@@ -135,6 +160,42 @@ describe('makeProxySearcher（同源 /web-search 代理 searcher）', () => {
     inits.length = 0;
     await makeProxySearcher('http://x', fn)('q');
     expect(inits[0]).toBeUndefined();
+  });
+
+  it('old #4:非默认 region 追加 &region=;默认 cn-zh 不附加', async () => {
+    const urls: string[] = [];
+    const fn = (async (u: string) => {
+      urls.push(u);
+      return { ok: true, json: async () => ({ results: [{ title: 't', link: 'l', snippet: 's' }] }) };
+    }) as unknown as typeof fetch;
+    await makeProxySearcher('http://x', fn, 'us-en')('AAPL');
+    await makeProxySearcher('http://x', fn, 'hk-tc')('0700.HK');
+    await makeProxySearcher('http://x', fn)('q');
+    expect(urls).toEqual([
+      'http://x/web-search?q=AAPL&region=us-en',
+      'http://x/web-search?q=0700.HK&region=hk-tc',
+      'http://x/web-search?q=q',
+    ]);
+  });
+});
+
+describe('defaultSearcher web 分支(同源代理)region 透传(旧 bug #4)', () => {
+  it('defaultSearcher(\'us-en\') 在 web 环境把 region 送到 /web-search', async () => {
+    const urls: string[] = [];
+    const fn = (async (u: string) => {
+      urls.push(u);
+      return { ok: true, json: async () => ({ results: [{ title: 't', link: 'l', snippet: 's' }] }) };
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('window', { location: { origin: 'http://localhost:8090' } });
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('fetch', fn);
+    try {
+      const results = await defaultSearcher('us-en')('AAPL');
+      expect(results).toEqual([{ title: 't', link: 'l', snippet: 's' }]);
+      expect(urls).toEqual(['http://localhost:8090/web-search?q=AAPL&region=us-en']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

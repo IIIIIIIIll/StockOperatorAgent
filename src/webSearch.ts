@@ -74,20 +74,27 @@ function tavilySearcher(apiKey: string): (query: string) => Promise<SearchResult
 
 /** 同源代理 searcher（浏览器分支：fetch /web-search → {results} JSON；
  * 非 ok / results 缺失或空 → throw，由调用方降级（error-handling spec）。
- * 不加超时——server 端整体 race 兜底,C6 有意豁免的分支。 */
+ * 不加超时——server 端整体 race 兜底,C6 有意豁免的分支。
+ * region（旧 bug #4）:旧实现只收 base/_fetch,默认地区 cn-zh 之外的 region
+ * 在 web 分支被丢掉 → hk/us 查询仍返回中文财经结果。非默认地区追加 `&region=`,
+ * server 侧按 allowlist 校验后透传 ddgSearcher。 */
 export function makeProxySearcher(
   base: string,
   _fetch: typeof fetch = fetch,
+  region: string = DDG_DEFAULT_REGION,
 ): (query: string) => Promise<SearchResult[]> {
   return async (query: string) => {
     // S6:远程模式(server HOST=0.0.0.0 非回环)要求 X-SOA-Token == SOA_ACCESS_TOKEN。
     // 直接成员访问(EXPO_PUBLIC_* 内联契约,见 defaultSearcher 注释);未设 → 不带头。
     const soaToken = process.env.EXPO_PUBLIC_SOA_ACCESS_TOKEN;
+    const url =
+      `${base}/web-search?q=${encodeURIComponent(query)}` +
+      (region && region !== DDG_DEFAULT_REGION ? `&region=${encodeURIComponent(region)}` : '');
     const resp = soaToken
-      ? await _fetch(`${base}/web-search?q=${encodeURIComponent(query)}`, {
+      ? await _fetch(url, {
           headers: { 'X-SOA-Token': soaToken },
         })
-      : await _fetch(`${base}/web-search?q=${encodeURIComponent(query)}`);
+      : await _fetch(url);
     if (!resp.ok) throw new Error(`web-search 代理 HTTP ${resp.status}`);
     const data = (await resp.json()) as { results?: SearchResult[] };
     const results = data.results;
@@ -123,7 +130,7 @@ export function ddgRegionForMarket(market: 'cn' | 'hk' | 'us'): string {
  *  契约 6 豁免）；TAVILY_API_KEY(Node/server 路径)经 envValue 单点。 */
 export function defaultSearcher(region: string = DDG_DEFAULT_REGION): (query: string) => Promise<SearchResult[]> {
   if (detectPlatform() === 'web' && window?.location?.origin) {
-    return makeProxySearcher(window.location.origin);
+    return makeProxySearcher(window.location.origin, fetch, region);
   }
   // EXPO_PUBLIC_ 前缀真机可达(Metro 内联);未配时回退 TAVILY_API_KEY(Node/server 路径现状)。
   const key = process.env.EXPO_PUBLIC_TAVILY_API_KEY ?? envValue('TAVILY_API_KEY');
@@ -170,19 +177,31 @@ export function decodeDdgUrl(href: string): string {
   return full;
 }
 
-/** 解析 html.duckduckgo.com/html 响应(合成 HTML 可离线测)。 */
+/** 解析 html.duckduckgo.com/html 响应(合成 HTML 可离线测)。
+ * 旧 bug #5:标题与摘要原本按全局下标配对,任一条目缺 result__snippet 就会
+ * 让后续摘要整体错位(LLM 把说法引用到错误标题/URL 上)。现按文档顺序扫描
+ * 标题/摘要节点:摘要只归属最近一个标题,且每个标题最多收一条摘要。 */
 export function parseDdgHtml(html: string): SearchResult[] {
-  const titles: Array<{ link: string; title: string }> = [];
+  type Event = { index: number; kind: 'title'; link: string; text: string } | { index: number; kind: 'snippet'; text: string };
+  const events: Event[] = [];
   const aRe = /class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
   for (let m = aRe.exec(html); m !== null; m = aRe.exec(html)) {
-    titles.push({ link: decodeDdgUrl(m[1]), title: stripTags(m[2]) });
+    events.push({ index: m.index, kind: 'title', link: decodeDdgUrl(m[1]), text: stripTags(m[2]) });
   }
-  const snippets: string[] = [];
   const snRe = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
   for (let m = snRe.exec(html); m !== null; m = snRe.exec(html)) {
-    snippets.push(stripTags(m[1]));
+    events.push({ index: m.index, kind: 'snippet', text: stripTags(m[1]) });
   }
-  return titles.map((t, i) => ({ ...t, snippet: snippets[i] ?? '' }));
+  events.sort((a, b) => a.index - b.index);
+  const results: SearchResult[] = [];
+  for (const ev of events) {
+    if (ev.kind === 'title') {
+      results.push({ link: ev.link, title: ev.text, snippet: '' });
+    } else if (results.length > 0 && results[results.length - 1].snippet === '') {
+      results[results.length - 1].snippet = ev.text;
+    }
+  }
+  return results;
 }
 
 /** DDG 前端页 vqd 令牌（news.js JSON API 请求头所需；对齐 ddgs _get_vqd）。 */

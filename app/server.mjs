@@ -22,6 +22,19 @@ import secHeaders from './lib/sec-headers.cjs';
 import { isLoopbackBind, isLoopbackHostHeader, isLoopbackBindHost, proxyGate } from './lib/request-gate.cjs';
 import { envValue } from '../src/env.ts';
 
+// R4-14:兜底必须模块顶层注册 —— 桌面后端经 createAppServer() 运行
+// (isMain === false),旧实现放在 if (isMain) 内导致 desktop/child.mjs 无此兜底,
+// 子进程一崩 main.mjs 直接 app.quit()。任何遗漏的代理路径(浏览器中途断开、
+// 上游 socket 销毁)都不应该打死整个静态服务器。
+// 守卫:同一进程多次 import(vitest resetModules)只注册一次监听。
+const UNHANDLED_REJECTION_GUARD = Symbol.for('soa.server.unhandledRejectionGuard');
+if (!globalThis[UNHANDLED_REJECTION_GUARD]) {
+  globalThis[UNHANDLED_REJECTION_GUARD] = true;
+  process.on('unhandledRejection', (err) => {
+    console.error('[soa] 未处理的 Promise rejection(已兜底,进程继续):', err instanceof Error ? (err.stack ?? err.message) : String(err));
+  });
+}
+
 const PORT = Number(process.env.PORT || 8090);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(ROOT, 'dist');
@@ -180,12 +193,6 @@ const HOST = envValue('HOST') || '127.0.0.1';
 const ACCESS_TOKEN = envValue('SOA_ACCESS_TOKEN') ?? '';
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  // 兜底(S9-1 评审 2026-11-08):代理 handler 内部已各自 try/catch,但任何遗漏的
-  // 路径(浏览器中途断开、上游 socket 销毁)都不应该打死整个静态服务器。
-  // 记录堆栈后继续服务;真正的 bug 仍能从 stderr 看到。
-  process.on('unhandledRejection', (err) => {
-    console.error('[soa] 未处理的 Promise rejection(已兜底,进程继续):', err instanceof Error ? (err.stack ?? err.message) : String(err));
-  });
   // P2（评审 2026-11-21）：非回环监听 = 把代理面开给整个局域网，而「谁能加载
   // 这个页面，谁就能从 bundle 里读到 EXPO_PUBLIC_SOA_ACCESS_TOKEN」—— password
   // 内联在静态资源里，静态资源又不经 proxyGate，所以 token 只防手滑，不防人。

@@ -15,22 +15,31 @@ function fakeReq(body: string): AsyncIterable<Uint8Array> {
   })();
 }
 interface FakeRes {
-  calls: Array<{ status: number; body: string }>;
+  calls: Array<{ status: number; body: string; headers?: Record<string, string> }>;
   writeHead(status: number, headers?: Record<string, string>): void;
   end(body?: unknown): void;
 }
 function fakeRes(): FakeRes {
-  const calls: Array<{ status: number; body: string }> = [];
+  const calls: Array<{ status: number; body: string; headers?: Record<string, string> }> = [];
   return {
     calls,
-    writeHead(status: number) {
-      calls.push({ status, body: '' });
+    writeHead(status: number, headers?: Record<string, string>) {
+      calls.push({ status, body: '', headers });
     },
     end(body?: unknown) {
       if (calls.length === 0) calls.push({ status: 200, body: '' });
       calls[calls.length - 1].body = body === undefined ? '' : String(body);
     },
   };
+}
+
+/** R4-30:所有 /logs 响应必须带与其余代理端点一致的安全头。 */
+function expectSecHeaders(res: FakeRes): void {
+  const h = res.calls[0]?.headers ?? {};
+  expect(h['X-Content-Type-Options']).toBe('nosniff');
+  expect(h['Cache-Control']).toBe('no-store');
+  expect(h['Content-Security-Policy']).toContain("default-src 'self'");
+  expect(h['Content-Security-Policy']).toContain("frame-ancestors 'self'");
 }
 
 describe('server /logs 端点(logs-server.cjs,注入 tmp SOA_LOG_DIR)', () => {
@@ -50,7 +59,8 @@ describe('server /logs 端点(logs-server.cjs,注入 tmp SOA_LOG_DIR)', () => {
       fakeReq(JSON.stringify({ ts: '2026-08-11 12:00:00', level: 'error', message: 'smoke', platform: 'test' })),
       res,
     );
-    expect(res.calls).toEqual([{ status: 200, body: JSON.stringify({ ok: true }) }]);
+    expect(res.calls).toMatchObject([{ status: 200, body: JSON.stringify({ ok: true }) }]);
+    expectSecHeaders(res);
     const content = readFileSync(path.join(dir, 'soa-ts.log'), 'utf8');
     expect(content).toBe('2026-08-11 12:00:00 | ERROR | [soa] smoke (platform:test)\n');
   });
@@ -66,7 +76,8 @@ describe('server /logs 端点(logs-server.cjs,注入 tmp SOA_LOG_DIR)', () => {
     })();
     const res = fakeRes();
     await handleLogs(req, res);
-    expect(res.calls).toEqual([{ status: 200, body: JSON.stringify({ ok: true }) }]);
+    expect(res.calls).toMatchObject([{ status: 200, body: JSON.stringify({ ok: true }) }]);
+    expectSecHeaders(res);
     const content = readFileSync(path.join(dir, 'soa-ts.log'), 'utf8');
     expect(content).toContain(message); // 中文消息完整落盘
   });
@@ -135,6 +146,7 @@ describe('server /logs 端点(logs-server.cjs,注入 tmp SOA_LOG_DIR)', () => {
       const res = fakeRes();
       await handleLogs(fakeReq(body), res);
       expect(res.calls[0].status).toBe(400);
+      expectSecHeaders(res);
       expect(JSON.parse(res.calls[0].body)).toHaveProperty('error');
     }
     expect(existsSync(path.join(dir, 'soa-ts.log'))).toBe(false); // 非法输入不落盘
@@ -144,7 +156,33 @@ describe('server /logs 端点(logs-server.cjs,注入 tmp SOA_LOG_DIR)', () => {
     const res = fakeRes();
     await handleLogs(fakeReq('x'.repeat(MAX_BODY_BYTES + 1)), res);
     expect(res.calls[0].status).toBe(413);
+    expectSecHeaders(res);
     expect(JSON.parse(res.calls[0].body)).toHaveProperty('error');
+  });
+
+  it('R4-30:成功/400/413/500 响应均带 SEC_HEADERS(nosniff/no-store/CSP)', async () => {
+    const ok = fakeRes();
+    await handleLogs(fakeReq(JSON.stringify({ level: 'info', message: 'ok', platform: 'web' })), ok);
+    expect(ok.calls[0].status).toBe(200);
+    expectSecHeaders(ok);
+
+    const bad = fakeRes();
+    await handleLogs(fakeReq('not-json'), bad);
+    expect(bad.calls[0].status).toBe(400);
+    expectSecHeaders(bad);
+
+    const big = fakeRes();
+    await handleLogs(fakeReq('x'.repeat(MAX_BODY_BYTES + 1)), big);
+    expect(big.calls[0].status).toBe(413);
+    expectSecHeaders(big);
+
+    const blocker = path.join(dir, 'blocker-sec');
+    writeFileSync(blocker, 'x');
+    process.env.SOA_LOG_DIR = path.join(dir, 'blocker-sec', 'sub');
+    const fail = fakeRes();
+    await handleLogs(fakeReq(JSON.stringify({ level: 'info', message: 'x', platform: 'web' })), fail);
+    expect(fail.calls[0].status).toBe(500);
+    expectSecHeaders(fail);
   });
 
   it('文件 ≥5MB → 轮转 soa-ts.log.1 再写新文件', async () => {

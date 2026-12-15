@@ -52,6 +52,21 @@ describe('request-gate 门禁顺序(S8-1/S9-3)', () => {
     expect(proxyGate({ url: '/web-search', headers: { origin: 'http://localhost:8090', host: 'localhost:8090' } })).toBeNull();
   });
 
+  it('R4-16:Origin: null（沙箱 iframe/file://）→ 403,即使不带 Sec-Fetch-Site', () => {
+    // 旧实现把字符串 'null' 当合法 Origin 放行;旧 Safari/WebView 不发
+    // Sec-Fetch-Site 时,沙箱 iframe 可借 null 绕过 Origin 门访问本地代理。
+    for (const headers of [
+      { origin: 'null', host: 'localhost:8090' },
+      { origin: 'NULL', host: 'localhost:8090' },
+      { origin: 'null' },
+    ]) {
+      const r = proxyGate({ url: '/llm-proxy/chat/completions', headers });
+      expect(r?.status, JSON.stringify(headers)).toBe(403);
+    }
+    // 同源 Origin 仍正常放行(不误伤正常页面请求)
+    expect(proxyGate({ url: '/logs', headers: { origin: 'https://localhost:8090', host: 'localhost:8090' } })).toBeNull();
+  });
+
   it('无 Origin 但 Sec-Fetch-Site 跨站(img/script 简单请求)→ 403', () => {
     for (const site of ['cross-site', 'same-site']) {
       const r = proxyGate({ url: '/tdx-collect', headers: { 'sec-fetch-site': site } });

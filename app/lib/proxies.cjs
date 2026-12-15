@@ -355,9 +355,13 @@ async function handleLlmProxy(req, res, _fetch = fetch) {
     });
     // R4 流式透传:pipe upstream.body 分块转发,不整体缓冲(await text 曾致
     // 浏览器一次性收到 SSE);upstream 断开 → for-await 抛错,走下方兜底 destroy。
+    // R4-29:write() 返回 false 时等待 drain —— 旧实现无条件 write,慢客户端
+    // 会把整段 SSE/JSON 缓冲在内存里(对齐 /tdx-mcp 的 S9-2 背压模式)。
     if (upstream.body) {
       for await (const chunk of upstream.body) {
-        res.write(chunk);
+        if (!res.write(chunk) && typeof res.once === 'function') {
+          await new Promise((resolve) => res.once('drain', resolve));
+        }
       }
     }
     res.end();
@@ -600,8 +604,13 @@ async function handleYahooCollect(req, res, _collect = doYahooCollect) {
 // ─── Web 搜索代理 ────────────────────────────────────────────────────────────
 // 浏览器直连 DDG 有反爬/CORS 限制 → 本 server(Node)执行查询回包 {results}
 // JSON(对齐 Python web_search 工具语义;免 key)。q 校验(非空 + ≤200 字符
-// + 无控制字符);20s 超时兜底;失败/超时/参数非法 → 5xx {error}。
+// + 无控制字符);region 仅白名单 cn-zh/hk-tc/us-en(缺省 cn-zh,非法 400);
+// 20s 超时兜底;失败/超时/参数非法 → 5xx {error}。
 const SEARCH_TIMEOUT_MS = 20_000;
+/** 旧 bug #4:web 分支曾丢掉 region,且 server 也不收 region —— 仅白名单
+ *  三值透传 ddgSearcher(kl 参数限域,不接受任意字符串)。 */
+const WEB_SEARCH_REGIONS = new Set(['cn-zh', 'hk-tc', 'us-en']);
+const WEB_SEARCH_DEFAULT_REGION = 'cn-zh';
 
 async function handleWebSearch(req, res, _ddg = ddgSearcher) {
   let url;
@@ -622,6 +631,13 @@ async function handleWebSearch(req, res, _ddg = ddgSearcher) {
     res.end(JSON.stringify({ error: `无效 q 参数:${q}(需非空、≤200 字符、无控制字符)` }));
     return;
   }
+  const rawRegion = url.searchParams.get('region');
+  if (rawRegion !== null && rawRegion !== '' && !WEB_SEARCH_REGIONS.has(rawRegion)) {
+    res.writeHead(400, { 'Content-Type': 'application/json', ...SEC_HEADERS });
+    res.end(JSON.stringify({ error: `无效 region 参数:${rawRegion}(需 cn-zh|hk-tc|us-en)` }));
+    return;
+  }
+  const region = rawRegion && WEB_SEARCH_REGIONS.has(rawRegion) ? rawRegion : WEB_SEARCH_DEFAULT_REGION;
   let settled = false;
   const send = (status, obj) => {
     if (settled) return;
@@ -638,7 +654,7 @@ async function handleWebSearch(req, res, _ddg = ddgSearcher) {
     rejectSearch = reject;
   });
   try {
-    const results = await Promise.race([_ddg(q), timeoutPromise]);
+    const results = await Promise.race([_ddg(q, region), timeoutPromise]);
     send(200, { results });
   } catch (err) {
     send(err?.timedOut ? 504 : 502, { error: `web 搜索失败:${String(err?.message ?? err)}` });

@@ -10,6 +10,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+// R4-30:与其余代理端点共用安全头单源(nosniff / no-store / CSP)。
+const { SEC_HEADERS } = require('./sec-headers.cjs');
+
+const JSON_HEADERS = { 'Content-Type': 'application/json', ...SEC_HEADERS };
 
 const LEVELS = new Set(['info', 'warn', 'error', 'debug']);
 const MAX_BODY_BYTES = 64 * 1024; // 请求体 ≤64KB,超限 413
@@ -63,7 +67,7 @@ async function handleLogs(req, res) {
     for await (const chunk of req) {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.writeHead(413, JSON_HEADERS);
         res.end(JSON.stringify({ error: '日志请求体超过 64KB 限制' }));
         return;
       }
@@ -76,23 +80,23 @@ async function handleLogs(req, res) {
     try {
       data = body ? JSON.parse(body) : {};
     } catch {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.writeHead(400, JSON_HEADERS);
       res.end(JSON.stringify({ error: '日志请求体不是合法 JSON' }));
       return;
     }
     const { level, message, platform } = data ?? {};
     if (typeof level !== 'string' || !LEVELS.has(level)) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.writeHead(400, JSON_HEADERS);
       res.end(JSON.stringify({ error: `level 非法:${String(level)}(需 info|warn|error|debug)` }));
       return;
     }
     if (typeof message !== 'string') {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.writeHead(400, JSON_HEADERS);
       res.end(JSON.stringify({ error: 'message 需为字符串' }));
       return;
     }
     if (typeof platform !== 'string' || platform.length === 0) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.writeHead(400, JSON_HEADERS);
       res.end(JSON.stringify({ error: 'platform 需为非空字符串' }));
       return;
     }
@@ -114,10 +118,10 @@ async function handleLogs(req, res) {
       truncated = cleanMessage.slice(0, lo);
     }
     appendLogLine(`${formatTs(data?.ts)} | ${level.toUpperCase()} | [soa] ${truncated} (platform:${cleanPlatform})`);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, JSON_HEADERS);
     res.end(JSON.stringify({ ok: true }));
   } catch (err) {
-    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.writeHead(500, JSON_HEADERS);
     res.end(JSON.stringify({ error: `日志写入失败:${String(err?.message ?? err)}` }));
   }
 }
