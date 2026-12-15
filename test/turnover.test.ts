@@ -96,8 +96,9 @@ describe('turnoverPct(CR-25:量未知 ≠ 零成交)', () => {
   });
 
   it('volume 正常 → cn 量(手)×10⁴/股本,us 量(股)/股本×100', () => {
-    expect(turnoverPct({ ...base, volume: 1000 }, CAP, 'cn')).toBeCloseTo((1000 * 1e4) / 1e10, 10);
-    expect(turnoverPct({ ...base, volume: 1000 }, CAP, 'us')).toBeCloseTo((1000 / 1e10) * 100, 10);
+    // 手算字面量:cn 1000 手 × 10⁴ / 1e10 股 = 0.001%;us 1000 股 / 1e10 股 × 100 = 0.00001%
+    expect(turnoverPct({ ...base, volume: 1000 }, CAP, 'cn')).toBeCloseTo(0.001, 10);
+    expect(turnoverPct({ ...base, volume: 1000 }, CAP, 'us')).toBeCloseTo(0.00001, 10);
   });
 
   it('缺股本 → NaN(既有语义不变)', () => {

@@ -18,11 +18,12 @@ import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.SOA_E2E_PORT ?? 8092);
 const CDP_PORT = Number(process.env.SOA_E2E_CDP_PORT ?? 9224);
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TICKER_INPUT = process.env.SOA_E2E_TICKER ?? '00700';
 /** 市场由输入形状决定（纯数字 → 港股；字母开头 → 美股），与 src/market.ts
  *  detectMarket 同序。2026-11-19 补：脚本原先写死港股，美股链（usCandidates
@@ -220,7 +221,19 @@ if ((await click('选择市场')) !== 'CLICKED') fail('找不到市场选择按�
 await sleep(600);
 if ((await click(MARKET_LABEL)) !== 'CLICKED') fail(`市场菜单里找不到「${MARKET_LABEL}」`);
 await sleep(400);
-check(`市场切换为${MARKET_LABEL}`, (await evalJs('document.body.innerText')).includes(MARKET_LABEL));
+const marketState = await evalJs(`(() => {
+  const btn = document.querySelector('[aria-label="选择市场"]');
+  return {
+    label: btn ? (btn.textContent || '').trim() : '',
+    expanded: btn ? btn.getAttribute('aria-expanded') : null,
+    menuOpen: document.querySelector('[role="listbox"]') !== null,
+  };
+})()`);
+check(
+  `市场切换为${MARKET_LABEL}`,
+  marketState.label.startsWith(MARKET_LABEL) && marketState.expanded === 'false' && !marketState.menuOpen,
+  JSON.stringify(marketState),
+);
 
 // ③ 开跑(真采集)
 if ((await click('开始分析')) !== 'CLICKED') fail('点了「开始分析」但找不到按钮');
@@ -262,7 +275,8 @@ if (REAL_LLM) {
 await click('采集数据');
 await sleep(1200);
 const data = await evalJs('document.body.innerText');
-check('概览 52周高低', data.includes('52周高低'));
+const w52 = /52周高低[^\n]*\n([^\n]+)/.exec(data)?.[1]?.trim() ?? '';
+check('概览 52周高低', /\d+\.\d{2} \/ \d+\.\d{2}/.test(w52), w52);
 check('概览 YTD 非 N/A', !/YTD\nN\/A/.test(data));
 check('公司画像段', data.includes('公司画像 · 分析师预期'));
 // 行业取值随市场不同(00700 → Communication Services,AAPL → Technology),
@@ -292,7 +306,8 @@ check('块 3 EPS 非 N/A', /每股收益\(EPS\): \d/.test(ctx));
 // 新闻时效:不得混进 2 年前的条目(时效过滤 18 个月)
 const years = [...ctx.matchAll(/- (20\d{2})-\d{2}-\d{2} /g)].map((m) => Number(m[1]));
 check('新闻均为近期(>= 前一年)', years.length === 0 || Math.min(...years) >= new Date().getFullYear() - 1, years.join(','));
-check('上下文含 52 周高低/量比等补齐指标', /Weekly|52/.test(ctx) || /volume/i.test(ctx));
+const volRatio = /量比\/VOL_MA5: VOL_RATIO=(\d+\.\d{2}), VOL_MA5=(\d+\.\d{2})/.exec(ctx);
+check('上下文含量比(VOL_RATIO/VOL_MA5)真值', volRatio !== null, volRatio?.[0] ?? '');
 
 console.log(`\n采集到的异常/console.error: ${problems.length}`);
 for (const p of problems.slice(0, 5)) console.log(`  - ${p}`);

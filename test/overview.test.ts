@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
-import { composeOverview, latestPeriodValue } from '../src/overview.ts';
+import { composeOverview } from '../src/overview.ts';
 import { parseFinanceIndicatorsAllTables } from '../src/f10.ts';
 import type { DailyBar } from '../src/store.ts';
 
@@ -24,10 +24,11 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       f10, bars: fixture.raw, today: '2026-08-09',
     });
     expect(row.latest_price).toBe(38.8);
-    const prev = fixture.raw[fixture.raw.length - 2].close;
-    expect(row.prev_close).toBe(prev);
-    expect(row.change_percent).toBeCloseTo(((38.8 - prev) / prev) * 100, 6);
-    expect(row.change_amount).toBeCloseTo(38.8 - prev, 6);
+    // 手算字面量:夹具末两根 2026-08-07 收 38.80 / 2026-08-06 收 38.97
+    // 涨跌额 38.80-38.97 = -0.17;涨跌幅 -0.17/38.97×100 = -0.436233%
+    expect(row.prev_close).toBe(38.97);
+    expect(row.change_percent).toBeCloseTo(-0.436233, 6);
+    expect(row.change_amount).toBeCloseTo(-0.17, 6);
     expect(row.high).toBe(39.1);
     expect(row.low).toBe(38.48);
   });
@@ -48,8 +49,8 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: null,
       f10, bars: fixture.raw, today: '2026-08-07',
     });
-    expect(row.volume).toBe(fixture.raw[fixture.raw.length - 1].volume);
-    expect(row.amount).toBe(fixture.raw[fixture.raw.length - 1].amount);
+    expect(row.volume).toBe(779647);
+    expect(row.amount).toBe(3022675712);
   });
 
   it('pe/pb derived from F10 latest period values', () => {
@@ -58,14 +59,13 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: null,
       f10, bars: fixture.raw, today: '2026-08-09',
     });
-    const eps = latestPeriodValue(f10, '基本每股收益(元)');
-    const nwps = latestPeriodValue(f10, '每股净资产(元)');
-    expect(eps).toBeGreaterThan(0);
-    expect(row.pe_dynamic).toBeCloseTo(38.8 / eps, 6);
-    expect(row.pb).toBeCloseTo(38.8 / nwps, 6);
+    // 手算字面量:F10 最新期 EPS 1.49 元 / 每股净资产 44.90 元
+    // PE = 38.80/1.49 = 26.04026846…;PB = 38.80/44.90 = 0.86414254…
+    expect(row.pe_dynamic).toBeCloseTo(26.04026846, 6);
+    expect(row.pb).toBeCloseTo(0.86414254, 6);
     // 2026-11-19 评审遗留：cn 概览槽原本没有 eps 键 → DataScreen「每股收益」
     // 对沪深恒显示 N/A。同一个 F10 值既是 pe_dynamic 的分母，也是概览的 eps。
-    expect(row.eps).toBe(eps);
+    expect(row.eps).toBe(1.49);
   });
 
   it('52 周高低：today 前 365 天窗口的日K 极值（不靠新数据源）', () => {
@@ -74,15 +74,10 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: null,
       f10, bars: fixture.raw, today: '2026-08-09',
     });
-    const cutoff = '2025-08-09';
-    const window = fixture.raw.filter((b) => b.date >= cutoff);
-    expect(window.length).toBeGreaterThan(0);
-    const high = Math.max(...window.map((b) => b.high));
-    const low = Math.min(...window.map((b) => b.low));
-    expect(row.week_52_high).toBe(high);
-    expect(row.week_52_low).toBe(low);
-    // 窗口必须真的被裁过：全历史极值不等于 52 周极值（fixture 自 2002 年起）
-    expect(high).toBeLessThan(Math.max(...fixture.raw.map((b) => b.high)));
+    // 手算字面量:2025-08-09..2026-08-07 窗口内最高 44.63 / 最低 35.28
+    // (全历史最高 58.92 → 窗口确实被裁过，不是全历史极值)
+    expect(row.week_52_high).toBe(44.63);
+    expect(row.week_52_low).toBe(35.28);
   });
 
   it('52 周窗口为空（超长停牌）→ 退回末 250 根，不给 NaN', () => {
@@ -91,9 +86,9 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: null,
       f10, bars: fixture.raw, today: '2200-01-01', // 全部 bar 都在 365 天窗口外
     });
-    const tail = fixture.raw.slice(-250);
-    expect(row.week_52_high).toBe(Math.max(...tail.map((b) => b.high)));
-    expect(row.week_52_low).toBe(Math.min(...tail.map((b) => b.low)));
+    // 手算字面量:末 250 根最高 45.73 / 最低 35.28(与 365 天窗口的 44.63 不同)
+    expect(row.week_52_high).toBe(45.73);
+    expect(row.week_52_low).toBe(35.28);
   });
 
   it('pytdx-absent fields are NaN; capital absent → market_cap/turnover NaN', () => {
@@ -113,10 +108,11 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: { zongguben: 1e10, liutongguben: 2e10 },
       f10, bars: fixture.raw, today: '2026-08-07',
     });
-    expect(row.market_cap).toBeCloseTo(38.8 * 1e10, 0);
-    expect(row.circulating_market_cap).toBeCloseTo(38.8 * 2e10, 0);
-    const vol = fixture.raw[fixture.raw.length - 1].volume ?? NaN;
-    expect(row.turnover_rate).toBeCloseTo((vol * 100) / 2e10 * 100, 6);
+    // 手算字面量:38.80 × 1e10 = 388000000000;38.80 × 2e10 = 776000000000
+    // 换手率:末根量 779647 手 × 100 股 ÷ 2e10 股 × 100% = 0.3898235%
+    expect(row.market_cap).toBeCloseTo(388_000_000_000, 0);
+    expect(row.circulating_market_cap).toBeCloseTo(776_000_000_000, 0);
+    expect(row.turnover_rate).toBeCloseTo(0.3898235, 6);
   });
 
   it('price fallback to last daily close when snapshot absent', () => {
@@ -125,7 +121,7 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: null, capital: null,
       f10, bars: fixture.raw, today: '2026-08-09',
     });
-    expect(row.latest_price).toBe(fixture.raw[fixture.raw.length - 1].close);
+    expect(row.latest_price).toBe(38.8);
   });
 
   it('60d / YTD change windows', () => {
@@ -134,12 +130,10 @@ describe('composeOverview (22 列,对齐 Python compose_overview)', () => {
       snapshot: SNAPSHOT, capital: null,
       f10, bars: fixture.raw, today: '2026-08-09',
     });
-    const close60d = fixture.raw[fixture.raw.length - 61].close;
-    expect(row.change_percent_60d).toBeCloseTo(((38.8 - close60d) / close60d) * 100, 6);
-    // YTD 基准 = 上年末(2025-12-31)收盘(600036 历史数据跨年)
-    const prevYearLast = [...fixture.raw].reverse().find((b) => b.date.startsWith('2025'));
-    expect(prevYearLast).toBeTruthy();
-    expect(row.change_percent_ytd).toBeCloseTo(((38.8 - prevYearLast!.close) / prevYearLast!.close) * 100, 6);
+    // 手算字面量:60 交易日前(2026-05-14)收 37.81 → (38.80-37.81)/37.81×100 = 2.618355%
+    // YTD 基准 2025-12-31 收 42.10 → (38.80-42.10)/42.10×100 = -7.838480%
+    expect(row.change_percent_60d).toBeCloseTo(2.61835493, 6);
+    expect(row.change_percent_ytd).toBeCloseTo(-7.83847981, 6);
   });
 
   it('25 fields（22 列对搬 + eps/52周高低 三键补齐）, string ticker/name', () => {
@@ -199,6 +193,6 @@ describe('composeOverview(空 bars + 空 today:UI 不读时钟的前置条件)',
     });
     // 同样的输入，today 换成别的过去日期 → 52 周窗口移动，但末根日期口径是 UI 用的那个
     expect(Number.isFinite(withToday.week_52_high)).toBe(true);
-    expect(withToday.latest_price).toBe(fixture.raw[fixture.raw.length - 1].close);
+    expect(withToday.latest_price).toBe(38.8);
   });
 });

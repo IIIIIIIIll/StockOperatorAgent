@@ -181,9 +181,10 @@ describe('market 分支（S4:turnoverPct/formatStockOutput/trendIndicatorsText/b
   const capital = { zongguben: 1.1e9, liutongguben: 1e9 };
 
   it('turnoverPct:cn 量×10⁴/股本不变;hk/us 量/股本×100', () => {
-    expect(turnoverPct(bar, capital)).toBeCloseTo((1_000_000 * 10_000) / 1e9, 6);
-    expect(turnoverPct(bar, capital, 'hk')).toBeCloseTo((1_000_000 / 1e9) * 100, 6);
-    expect(turnoverPct(bar, capital, 'us')).toBeCloseTo((1_000_000 / 1e9) * 100, 6);
+    // 手算字面量:cn 1,000,000 手 × 10⁴ / 1e9 股 = 10%;hk/us 1,000,000 股 / 1e9 股 × 100 = 0.1%
+    expect(turnoverPct(bar, capital)).toBeCloseTo(10, 6);
+    expect(turnoverPct(bar, capital, 'hk')).toBeCloseTo(0.1, 6);
+    expect(turnoverPct(bar, capital, 'us')).toBeCloseTo(0.1, 6);
     expect(Number.isNaN(turnoverPct(bar, null, 'hk'))).toBe(true);
   });
 

@@ -249,7 +249,10 @@ async function main() {
   } else {
     ok(`代码规范化(${TICKER} → ${STORE_TICKER})`);
   }
-  const fatal = done.split('\n').filter((l) => /FATAL EXCEPTION|AndroidRuntime: FATAL/.test(l));
+  // done 来自过滤到 ReactNativeJS 的 logcat;原生崩溃在 AndroidRuntime 标签下,
+  // 必须重新抓未过滤转储(同 tools/android-e2e.mjs)。
+  const fresh = adb('logcat', '-d').out;
+  const fatal = fresh.split('\n').filter((l) => /FATAL EXCEPTION|AndroidRuntime: FATAL/.test(l));
   if (fatal.length) fail('运行期崩溃', fatal.slice(0, 3).join('\n'));
   else ok('0 条 FATAL');
 
@@ -257,11 +260,12 @@ async function main() {
   await sleep(1500);
   const texts = await scrollAndCollect(9);
 
+  const industry = /行业\n([^\n]+)/.exec(texts)?.[1]?.trim() ?? '';
   const checks = [
     ['概览 52周高低', texts.includes('52周高低')],
     ['公司画像段', texts.includes('公司画像 · 分析师预期')],
-    ['画像 行业 chip', /行业\n.+/.test(texts)],
-    ['画像 目标价/评级', texts.includes('目标价')],
+    ['画像 行业 chip', industry !== '' && industry !== 'N/A'],
+    ['画像 目标价/评级', texts.includes('目标价') && /强烈买入|买入|持有/.test(texts)],
     ['日K 换手率列有值', /换手率[\s\S]{0,600}?\d+\.\d{2}%/.test(texts)],
     ['上下文含公司画像段', texts.includes('【公司画像与分析师预期（Yahoo）】')],
     ['上下文含新闻段', new RegExp(`【近期新闻（${MARKET_LABEL} .+? · Google News，\\d+ 条）】`).test(texts)],

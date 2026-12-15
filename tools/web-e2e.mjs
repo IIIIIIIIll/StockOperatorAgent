@@ -19,11 +19,12 @@ import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.SOA_E2E_PORT ?? 8091);
 const CDP_PORT = Number(process.env.SOA_E2E_CDP_PORT ?? 9223);
 const CHROME = process.env.CHROME ?? '/usr/bin/google-chrome';
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 function fail(msg) {
   console.error(`\n✗ ${msg}`);
@@ -189,7 +190,12 @@ const drawer = await evalJs('document.body.innerText');
 check('抽屉菜单', /设置/.test(drawer) && /历史/.test(drawer));
 await click('设置');
 await sleep(700);
-check('设置页', /LLM/.test(await evalJs('document.body.innerText')));
+const settingsBody = await evalJs('document.body.innerText');
+const hasSettingsSave = await evalJs(`document.querySelector('[aria-label="保存 LLM 配置"]') !== null`);
+check(
+  '设置页',
+  /LLM 模型/.test(settingsBody) && /LLM Base URL/.test(settingsBody) && hasSettingsSave === true,
+);
 
 // 「决策价位」Tab:与安卓 e2e 的 ⑤.5 同一组断言。它是合成 Tab(不属任何角色),
 // 只消费《最终结论》文本 + store 日K —— 所以这一步同时验两件事:Tab 真的在拼
