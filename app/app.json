@@ -2,7 +2,7 @@
   "expo": {
     "name": "做个好人AI股票分析系统",
     "slug": "stock-operator-agent",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.stockoperatoragent.app",
-      "versionCode": 10007,
+      "versionCode": 10008,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#D32F2F",
