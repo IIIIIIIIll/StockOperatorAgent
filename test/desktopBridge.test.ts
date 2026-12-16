@@ -148,6 +148,29 @@ describe('DesktopStore 镜像(ready 快照 hydrate)', () => {
     expect(store.getLastLoadError()).toBe('BROKEN.json(Unexpected end of JSON input)');
   });
 
+  it('R5-11:storeOp 成功后清除对应文件的 loadError（child 已重写修复）', async () => {
+    const bridge = new FakeBridge();
+    bridge.snapshot = {
+      stocks: {},
+      datas: {},
+      reports: {},
+      meta: {},
+      loadError: '600036.json(Unexpected end of JSON input)；_meta.json(shape mismatch)',
+    };
+    const store = new DesktopStore(bridge);
+    await store.ready();
+
+    store.putStock(rec('600036'));
+    await until(() => bridge.ops.length === 1, 'putStock op');
+    await store.flush();
+    expect(store.getLastLoadError()).toBe('_meta.json(shape mismatch)');
+
+    store.setMeta('k', 'v');
+    await until(() => bridge.ops.length === 2, 'setMeta op');
+    await store.flush();
+    expect(store.getLastLoadError()).toBeNull();
+  });
+
   it('读方法返回副本(改返回值不影响镜像)', async () => {
     const bridge = new FakeBridge();
     bridge.snapshot = {

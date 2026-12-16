@@ -4,11 +4,15 @@
 import { ChatOpenAI } from '@langchain/openai';
 import { envValue } from './env.ts';
 import { error as logError, info, warn } from './log.ts';
+import { fetchWithTimeout, readBodyWithTimeout } from './yahoo/yahooClient.ts';
 
 const REQUIRED = ['LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL'] as const;
 /** Base URL 前缀不合法的唯一文案 —— `readLlmEnv`（构造）与 `llmBaseUrlError`（面板/探测）
  *  同一条。两份字面量并存时改动只会落到一处（本条原为“同一句文案”的口头约定）。 */
 const LLM_BASE_URL_ERROR = 'LLM_BASE_URL 必须以 http:// 或 https:// 开头';
+/** R5-17:可达性探测单次请求/响应体超时 —— 上游卡住时 Settings 保存按钮
+ *  不能长期停在 checking。 */
+const LLM_PROBE_TIMEOUT_MS = 20_000;
 const LLM_ENV_KEYS = ['LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL', 'LLM_REASONING_EFFORT'] as const;
 
 /** 缺省 env 来源（envValue 逐键读取,typeof process 守卫单点）——优先级:
@@ -180,15 +184,21 @@ export async function probeLlmReachability(cfg: LlmConfig): Promise<Reachability
     // 直接成员访问（EXPO_PUBLIC_* 内联契约，与 createLlm 同款）；未设 → 不带头。
     // Authorization 仍是 LLM 供应商 key（代理透传上游），与门头互不干扰。
     const soaToken = process.env.EXPO_PUBLIC_SOA_ACCESS_TOKEN;
-    const viaProxy = await fetch('/llm-proxy/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-        ...(soaToken ? { 'X-SOA-Token': soaToken } : {}),
+    const viaProxy = await fetchWithTimeout(
+      fetch,
+      '/llm-proxy/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          ...(soaToken ? { 'X-SOA-Token': soaToken } : {}),
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    });
+      LLM_PROBE_TIMEOUT_MS,
+      'LLM',
+    );
     // F19：仅当代理「缺失/不可达」才回退直连 —— 判据：fetch 拒绝（无服务），或
     // 响应非代理产物（纯静态托管：SPA fallback 200 HTML / 404 文本；代理恒回
     // JSON）。上游 401/404/429/502 的 JSON 透传是**真实 LLM 应答**，必须
@@ -201,11 +211,17 @@ export async function probeLlmReachability(cfg: LlmConfig): Promise<Reachability
     warn('LLM 代理不可达——回退浏览器直连');
   }
   try {
-    const resp = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify(payload),
-    });
+    const resp = await fetchWithTimeout(
+      fetch,
+      `${base}/chat/completions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(payload),
+      },
+      LLM_PROBE_TIMEOUT_MS,
+      'LLM',
+    );
     return await classifyChatResponse(resp, host, model, Date.now() - t0);
   } catch (err) {
     const ms = Date.now() - t0;
@@ -261,11 +277,28 @@ export async function classifyChatResponse(
   model: string,
   ms: number,
 ): Promise<ReachabilityResult> {
-  const text = await resp.text();
+  let text: string;
+  try {
+    text = await readBodyWithTimeout(() => resp.text(), LLM_PROBE_TIMEOUT_MS, 'LLM');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logError(`LLM 响应体读取失败:${host}(${ms}ms)——${msg}`);
+    return { ok: false, latencyMs: ms, message: msg };
+  }
   if (resp.ok) {
     try {
       const data = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }> };
-      const reply = (data.choices?.[0]?.message?.content ?? '').trim();
+      // R5-16:HTTP 200 合法 JSON 但无 choices（`{}` / `{"error":...}`）不是可用的
+      // chat 应答 —— 旧实现返回 ok:true，面板显示可达但实际拿不到回复。
+      if (!Array.isArray(data.choices) || data.choices.length === 0) {
+        logError(`LLM 200 但响应缺少 choices:${host} ${ms}ms——检查 Base URL 是否含 /v1 或端点是否 OpenAI 兼容`);
+        return {
+          ok: false,
+          latencyMs: ms,
+          message: `${ms}ms,响应缺少 choices——请检查 Base URL 是否含 /v1 或是否为 OpenAI 兼容接口`,
+        };
+      }
+      const reply = (data.choices[0]?.message?.content ?? '').trim();
       info(`LLM 可达且真实回复:${host} ${ms}ms 回复「${reply.slice(0, 40)}」`);
       return { ok: true, latencyMs: ms, message: `${ms}ms,回复:「${reply.slice(0, 60) || '(空)'}」` };
     } catch {

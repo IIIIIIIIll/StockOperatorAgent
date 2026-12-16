@@ -44,6 +44,43 @@ function hasControlChar(text) {
   return false;
 }
 
+/** R5-06:等背压 drain，同时监听 close/error —— 客户端在 write() 返 false 后断开时
+ *  drain 永远不会来，只监听它会让 handler 永久挂起、上游 body 不取消。
+ *  resolve(true) = drain 可继续；resolve(false) = 客户端已断开，调用方终止循环。 */
+function waitForDrainOrClose(res) {
+  if (typeof res.once !== 'function') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      res.removeListener?.('drain', onDrain);
+      res.removeListener?.('close', onClose);
+      res.removeListener?.('error', onError);
+      resolve(ok);
+    };
+    const onDrain = () => done(true);
+    const onClose = () => done(false);
+    const onError = () => done(false);
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+    res.once('error', onError);
+  });
+}
+
+/** R5-06:流式透传 upstream.body → res（尊重背压；客户端断开时终止并取消上游）。
+ *  返回 false 表示客户端已断开，调用方不再 res.end()。 */
+async function forwardBody(upstream, res) {
+  if (!upstream.body) return true;
+  for await (const chunk of upstream.body) {
+    if (!res.write(chunk)) {
+      const drained = await waitForDrainOrClose(res);
+      if (!drained) return false; // return 触发 async iterator return → 取消上游 body
+    }
+  }
+  return true;
+}
+
 // ─── 请求体上限(W2,对齐 logs-server MAX_BODY_BYTES)────────────────────────
 // 64KB → 1MB(2026-08-16 desktop-app 实证:投资经理终审上下文 = 6 份报告 +
 // 修订轮 + 联网搜索结果,真实全链 >64KB 撞 413;1MB 仍挡滥用,文本 JSON 无
@@ -357,14 +394,8 @@ async function handleLlmProxy(req, res, _fetch = fetch) {
     // 浏览器一次性收到 SSE);upstream 断开 → for-await 抛错,走下方兜底 destroy。
     // R4-29:write() 返回 false 时等待 drain —— 旧实现无条件 write,慢客户端
     // 会把整段 SSE/JSON 缓冲在内存里(对齐 /tdx-mcp 的 S9-2 背压模式)。
-    if (upstream.body) {
-      for await (const chunk of upstream.body) {
-        if (!res.write(chunk) && typeof res.once === 'function') {
-          await new Promise((resolve) => res.once('drain', resolve));
-        }
-      }
-    }
-    res.end();
+    const clientGone = !(await forwardBody(upstream, res));
+    if (!clientGone && !res.destroyed) res.end();
   } catch (err) {
     // writeHead 后抛错(上游流中断/客户端断开)不可再 writeHead——destroy 兜底,
     // 防客户端挂起(原缓冲实现无此路径);未 writeHead 的错误路径保持 502 JSON。
@@ -773,16 +804,8 @@ async function handleTdxMcp(req, res, _fetch = fetch) {
         ...(sid ? { 'Mcp-Session-Id': sid } : {}),
         ...SEC_HEADERS,
       });
-      if (upstream.body) {
-        for await (const chunk of upstream.body) {
-          // S9-2:尊重 write() 背压 —— 旧实现无条件 write,慢客户端会把整段
-          // SSE/JSON 缓冲在内存里(res.once 不存在时退化为原行为,测试友好)
-          if (!res.write(chunk) && typeof res.once === 'function') {
-            await new Promise((resolve) => res.once('drain', resolve));
-          }
-        }
-      }
-      res.end();
+      const clientGone = !(await forwardBody(upstream, res));
+      if (!clientGone && !res.destroyed) res.end();
     } finally {
       clearTimeout(timer);
     }

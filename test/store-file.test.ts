@@ -1,7 +1,7 @@
 // FileStore 单测:node fs 适配器 + os.tmpdir 子目录(设计 §5;RN 无模拟器,
 // 以单测 + 类型检查覆盖,真机待验证)。语义断言同 store-gates/store-idb 约定;
 // 覆盖落盘/读回、去重、新数组、replaceDatas、meta;测试后清理目录。
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile as fsReadFile, readdir, rm, writeFile as fsWriteFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -355,6 +355,44 @@ describe('FileStore 写队列错误隔离(决策 C:失败仅记录不阻断后�
     expect(s2.getStock('_meta')).toBeNull(); // 重启后不在盘上
   });
 
+  it('R5-14 大小写变体 `_META`/`_Meta` 同样被拒（不产生与 _meta.json 冲突的文件）', async () => {
+    for (const ticker of ['_META', '_Meta']) {
+      store.putStock({ ticker, name: 'x', overview: null, overviewLastUpdate: null, lastDataUpdate: null });
+      await store.flush();
+      expect(store.getLastPersistError()).toContain(ticker);
+      expect((await readdir(baseDir)).map((n) => n.toLowerCase())).not.toContain('_meta.json');
+    }
+  });
+
+  it('R5-13:meta 写失败期间新 setMeta 的版本会被补写落盘', async () => {
+    const base = nodeAdapter(baseDir);
+    const gate = Promise.withResolvers<void>();
+    let metaWrites = 0;
+    const flaky = new FileStore(baseDir, {
+      ...base,
+      async writeFile(path, data) {
+        if (path.endsWith('_meta.json')) {
+          metaWrites += 1;
+          if (metaWrites === 1) {
+            await gate.promise;
+            throw new Error('disk full');
+          }
+        }
+        await base.writeFile(path, data);
+      },
+    });
+    await flaky.ready();
+    flaky.setMeta('a', '1');
+    await vi.waitFor(() => expect(metaWrites).toBe(1));
+    flaky.setMeta('b', '2'); // 在飞写期间到达（metaWriteScheduled 已 true）
+    gate.resolve();
+    await flaky.flush();
+    expect(metaWrites).toBe(2);
+    const raw = JSON.parse(await fsReadFile(join(baseDir, '_meta.json'), 'utf8')) as Record<string, string>;
+    expect(raw).toEqual({ a: '1', b: '2' });
+    expect(flaky.getLastPersistError()).toBeNull(); // 补写成功清掉失败记账
+  });
+
   // CR-28:写穿透失败不再只有日志 —— 诊断面暴露最近错误,下次成功写入清除。
   it('CR-28:落盘失败暴露 getLastPersistError,下次成功写入清除', async () => {
     const base = nodeAdapter(baseDir);
@@ -462,6 +500,20 @@ describe('FileStore 读侧失败信号(§3 未验项:getLastLoadError)', () => {
     await s3.ready();
     expect(s3.getLastLoadError()).toBeNull();
     expect(s3.getDatas('T')).toHaveLength(1);
+  });
+
+  it('R5-15:损坏的 _meta.json 写成功后清 readFailures，不再永久报旧错', async () => {
+    store.addDatas('A', bars(['2026-01-01']));
+    await store.flush();
+    await fsWriteFile(join(baseDir, '_meta.json'), 'nope', 'utf8');
+
+    const s2 = new FileStore(baseDir, nodeAdapter(baseDir));
+    await s2.ready();
+    expect(s2.getLastLoadError()).toContain('_meta.json');
+
+    s2.setMeta('k', 'v');
+    await s2.flush();
+    expect(s2.getLastLoadError()).toBeNull();
   });
 
   it('ready 失败(整库不可读)时返回 null —— 拒绝已直接抛出,不重复记账', async () => {

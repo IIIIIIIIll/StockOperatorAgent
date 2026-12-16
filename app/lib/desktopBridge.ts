@@ -148,12 +148,27 @@ export class DesktopStore implements StoreLike {
       .then(() => this.bridge.storeOp(op, args))
       .then(() => {
         this.persistErrors.delete(key);
+        this.clearLoadErrorForOp(op, typeof ticker === 'string' ? ticker : null);
       })
       .catch((err: unknown) => {
         this.persistErrors.set(key, `${op}: ${err instanceof Error ? err.message : String(err)}`);
         // F37:全端日志统一经 src/log.ts(禁 console 直出)
         logError(`DesktopStore ${op} 写穿失败:${err instanceof Error ? err.message : String(err)}`);
       });
+  }
+
+  /** R5-11:child 已重写修复后的文件并清掉 readFailures；renderer 的快照
+   *  loadError 也必须同步清除对应条目，否则 done 之后永远报「本地数据部分损坏」。 */
+  private clearLoadErrorForOp(op: string, ticker: string | null): void {
+    if (!this.loadError) return;
+    let files: string[] = [];
+    if (op === 'setMeta') files = ['_meta.json', 'meta.json'];
+    else if (ticker) files = [`${ticker}.json`];
+    if (!files.length) return;
+    const remaining = this.loadError
+      .split('；')
+      .filter((entry) => !files.some((name) => entry.startsWith(`${name}(`)));
+    this.loadError = remaining.length ? remaining.join('；') : null;
   }
 
   close(): void {

@@ -12,6 +12,7 @@ import {
   stripTags,
 } from '../src/webSearch.ts';
 import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
+import { prefetchMaterials } from '../src/prefetch.ts';
 
 const WEB_SEARCH_DESCRIPTION =
   '联网搜索(DuckDuckGo 中文财经源,cn-zh),可验证行业与市场的最新论据(如新闻、公告、政策)。查询失败时返回占位文本。';
@@ -294,6 +295,38 @@ describe('web_search 调用预算(CR-24)', () => {
     const capped = await tool.invoke({ query: 'c' });
     expect(String(capped)).toContain('上限');
     expect(calls).toBe(2);
+  });
+});
+
+describe('R5-02: prefetch 联网回退按市场传 DDG region', () => {
+  it('market=us → defaultSearcher(us-en) → DDG 请求体 kl=us-en', async () => {
+    const base = fromEnv();
+    setCapabilitySwitches({ ...base, billions: false, webSearch: true });
+    const savedTavily = process.env.TAVILY_API_KEY;
+    const savedExpo = process.env.EXPO_PUBLIC_TAVILY_API_KEY;
+    delete process.env.TAVILY_API_KEY;
+    delete process.env.EXPO_PUBLIC_TAVILY_API_KEY;
+    const bodies: string[] = [];
+    vi.stubGlobal('fetch', (async (_url: unknown, init?: RequestInit) => {
+      bodies.push(String(init?.body ?? ''));
+      return new Response(
+        '<a class="result__a" href="https://x/1">t</a><a class="result__snippet" href="...">s</a>',
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch);
+    try {
+      const sections = await prefetchMaterials('AAPL', { market: 'us' });
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toContain('kl=us-en');
+      expect(sections.join('\n')).toContain('【联网搜索结果】');
+    } finally {
+      vi.unstubAllGlobals();
+      setCapabilitySwitches(base);
+      if (savedTavily === undefined) delete process.env.TAVILY_API_KEY;
+      else process.env.TAVILY_API_KEY = savedTavily;
+      if (savedExpo === undefined) delete process.env.EXPO_PUBLIC_TAVILY_API_KEY;
+      else process.env.EXPO_PUBLIC_TAVILY_API_KEY = savedExpo;
+    }
   });
 });
 

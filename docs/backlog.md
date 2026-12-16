@@ -57,7 +57,7 @@
 
 | id | 位置 | 问题 | 状态 |
 |---|---|---|---|
-| C2 | `src/retry.ts:11-12 / src/agents.ts:112, src/toolLoop.ts:76` | Comment claims "`events.abort()` 现在会真正中断在飞请求与退避计时器", but no caller ever passes `RetryOptions.signal`: `return streamWithRetry(llm as StreamableLlm, payload, this.config, { onDelta: …, onRetry: … });`. So `sleepWithAbort(delay * 1000, undefined)` uses a plain timer and the per-chunk `throwIfAborted(signal)` (retry.ts:148) is dead code; post-cancel the loop still issues up to 3 upstream calls with 1s/2s/4s sleeps. | 已修（`agents.ts:119` 显式下传 `signal`） |
+| C2 | `src/retry.ts:11-12 / src/agents.ts:112, src/toolLoop.ts:76` | Comment claims "`events.abort()` 现在会真正中断在飞请求与退避计时器", but no caller ever passes `RetryOptions.signal`: `return streamWithRetry(llm as StreamableLlm, payload, this.config, { onDelta: …, onRetry: … });`. So `sleepWithAbort(delay * 1000, undefined)` uses a plain timer and the per-chunk `throwIfAborted(signal)` (retry.ts:148) is dead code; post-cancel the loop still issues up to 3 upstream calls with 1s/2s/4s sleeps. | 已修（signal 下传在 `src/agents.ts:144-149` / `src/toolLoop.ts:116-121`） |
 | C3 | `src/toolLoop.ts:118` | Tool output enters context with no cap: `messages.push(new ToolMessage({ content: String(content), tool_call_id: call.id }));` — 15 rounds of unbounded billion-fetch/web text, no per-item or total truncation (billionsTools caps only fetch at 3000 chars). | **未做（用户决定：token 富裕，不截断）** |
 | C4 | `src/toolLoop.ts:115` | Every tool exception is reported as a web-search failure: `content = \`（联网搜索失败：${(err as Error).message}）\`;` — a failing billions search/fetch is fed back to the model as search breakage, pushing it to switch tools / burn rounds. | 已修（本次：占位文本带真实工具名） |
 | C5 | `src/agents.ts:136, :179` | Non-string content is blind-coerced: `typeof response.content === 'string' ? response.content : String(response.content)` — array content blocks become `[object Object]…` and get pushed as the report; `retry.ts extractDeltaText` handles arrays, the report path does not. | 已修（2026-12-15：39b7549） |
@@ -224,37 +224,37 @@ node --experimental-transform-types tools/desktop-probe.mts   # 桌面接线（�
 
 ## 七、2026-12-15 修复后复核（r5，11×P2 / 12×P3）
 
-> 4 个只读 reviewer 审 HEAD `7bdb91a`；详细证据见 `docs/code-review-2026-12-15-r2.md`。全部为本轮新增待修项（含上轮修复引入的回归与测试/文档缺口）；原 R4/r3 状态见 §四/§六。
+> 4 个只读 reviewer 审 HEAD `7bdb91a`；详细证据见 `docs/code-review-2026-12-15-r2.md`。全部为 2026-12-15 复核新增项（含上轮修复引入的回归与测试/文档缺口）；**2026-12-16 已全部修复并补回归测试/契约**（见下方各条）；原 R4/r3 状态见 §四/§六。
 
 ### P2（11）
 
 | id | 位置 | 问题 | 状态 |
 |---|---|---|---|
-| R5-01 | `desktop/main.mjs:105-109` + `desktop/child.mjs:227-245` | key 读取/解密失败返回 null 退明文后端；加密 `soa-settings.json` 被当普通 JSON 读空，下次保存可能覆盖旧设置 | 待修 |
-| R5-02 | `src/events.ts:263` + `src/prefetch.ts:167` | 信息面 prefetch 联网回退未传 region，HK/US 仍回 cn-zh（旧 #4 只修了 assembleTools） | 待修 |
-| R5-03 | `app/lib/analysisController.ts:575-581,679-687` | preflight/outer catch 缺 `timedOut` 守卫；看门狗后晚到拒绝覆盖中止横幅 | 待修 |
-| R5-04 | `app/lib/analysisController.ts:270-274` + `app/hooks/useAnalysis.ts:185-190` | dispose 清 watchdog 但不中止/收尾在飞 run，重挂也不重新 arm watchdog | 待修 |
-| R5-05 | `app/lib/analysisController.ts:572-583` | R4-12 preflight 排除 `platform==='web'`，而 Electron 桌面渲染层是 web，桌面冷启动仍绕过 ensureStoreReady | 待修 |
-| R5-06 | `app/lib/proxies.cjs:362-364,780-782` | 背压等待只监听 drain，无 close/error 逃逸；客户端断开时 handler 永久挂起 | 待修 |
-| R5-07 | `src/webSearch.ts:70,99,211,225,252` + `src/prefetch.ts:113` | DDG/Tavily 响应体读取在超时窗外，prefetch 调用未 race abort（R4-09 同类漏网） | 待修 |
-| R5-08 | `src/store-idb.ts:104-111` | onversionchange 关闭连接但不清 dbPromise/readyPromise，后续写事务全失败直到刷新 | 待修 |
-| R5-09 | `desktop/main.mjs`（R4-15/R4-31） | 桌面主进程零测试覆盖，ENOENT/其他错误分支与启动 catch 无护栏 | 待修 |
-| R5-10 | `app/screens/DataScreen.tsx:138-149` + `app/components/ReportContent.tsx:47` 等 | R4-25 STALE_CELLS 三键与 L6-8 useMemo 无断言，删掉仍全绿 | 待修 |
-| R5-11 | `app/lib/desktopBridge.ts:96-97` | 桌面 loadError 一次性快照；child 修复文件后 renderer 仍永久报本地数据损坏 | 待修 |
+| R5-01 | `desktop/main.mjs:105-109` + `desktop/child.mjs:227-245` | key 读取/解密失败返回 null 退明文后端；加密 `soa-settings.json` 被当普通 JSON 读空，下次保存可能覆盖旧设置 | 已修（2026-12-16） |
+| R5-02 | `src/events.ts:263` + `src/prefetch.ts:167` | 信息面 prefetch 联网回退未传 region，HK/US 仍回 cn-zh（旧 #4 只修了 assembleTools） | 已修（2026-12-16） |
+| R5-03 | `app/lib/analysisController.ts:575-581,679-687` | preflight/outer catch 缺 `timedOut` 守卫；看门狗后晚到拒绝覆盖中止横幅 | 已修（2026-12-16） |
+| R5-04 | `app/lib/analysisController.ts:270-274` + `app/hooks/useAnalysis.ts:185-190` | dispose 清 watchdog 但不中止/收尾在飞 run，重挂也不重新 arm watchdog | 已修（2026-12-16） |
+| R5-05 | `app/lib/analysisController.ts:572-583` | R4-12 preflight 排除 `platform==='web'`，而 Electron 桌面渲染层是 web，桌面冷启动仍绕过 ensureStoreReady | 已修（2026-12-16） |
+| R5-06 | `app/lib/proxies.cjs:362-364,780-782` | 背压等待只监听 drain，无 close/error 逃逸；客户端断开时 handler 永久挂起 | 已修（2026-12-16） |
+| R5-07 | `src/webSearch.ts:70,99,211,225,252` + `src/prefetch.ts:113` | DDG/Tavily 响应体读取在超时窗外，prefetch 调用未 race abort（R4-09 同类漏网） | 已修（2026-12-16） |
+| R5-08 | `src/store-idb.ts:104-111` | onversionchange 关闭连接但不清 dbPromise/readyPromise，后续写事务全失败直到刷新 | 已修（2026-12-16） |
+| R5-09 | `desktop/main.mjs`（R4-15/R4-31） | 桌面主进程零测试覆盖，ENOENT/其他错误分支与启动 catch 无护栏 | 已修（2026-12-16，抽纯模块 + 契约测试） |
+| R5-10 | `app/screens/DataScreen.tsx:138-149` + `app/components/ReportContent.tsx:47` 等 | R4-25 STALE_CELLS 三键与 L6-8 useMemo 无断言，删掉仍全绿 | 已修（2026-12-16） |
+| R5-11 | `app/lib/desktopBridge.ts:96-97` | 桌面 loadError 一次性快照；child 修复文件后 renderer 仍永久报本地数据损坏 | 已修（2026-12-16） |
 
 ### P3（12）
 
 | id | 位置 | 问题 | 状态 |
 |---|---|---|---|
-| R5-12 | `app/App.tsx:381-383` | openRun 晚到 .then 无条件关抽屉，若用户已返回菜单/打开设置会误关当前页 | 待修 |
-| R5-13 | `src/store-file.ts:309-326` | meta 合并写失败时，在飞期间新 setMeta 的版本无补写重试，flush 后仅存内存 | 待修 |
-| R5-14 | `src/store-file.ts:282` | `_meta` 守卫大小写敏感，`_META` 在大小写不敏感卷与 `_meta.json` 冲突 | 待修 |
-| R5-15 | `src/store-file.ts:160-176` | `_meta.json` 损坏重写成功后不清 readFailures，getLastLoadError 永久返回旧错 | 待修 |
-| R5-16 | `src/llm.ts:265-283` | HTTP 200 合法 JSON 但无 choices（`{}`）仍判 LLM 可达 | 待修 |
-| R5-17 | `src/llm.ts:183,204,264` | LLM 探测 fetch/body 无超时，面板可卡在 checking | 待修 |
-| R5-18 | `test/use-analysis.test.ts:229-240` | cancel 复位测试假绿：runner 立即 resolve，cancel 从未执行 | 待修 |
-| R5-19 | `docs/code-review-2026-12-15.md:16-19,229` | 文档称全部已补回归测试，但 e2e/桌面/spec 多项仅人工/代码复核 | 待修 |
-| R5-20 | `test/architecture.test.ts:122-134,296-306,373-380` | 契约 6 无正例且逐行 scan 漏多行 envValue；契约 5 模板模式漏字符串拼接 key | 待修 |
-| R5-21 | `.trellis/spec/testing.md:15`、`ts/index.md:105`、`architecture.md:103-108`、`README.md:126-131` | 门禁改动后文档漂移（typecheck 范围、release 流程、七处 vs 10 字段） | 待修 |
-| R5-22 | `src/env.ts:4-5` | 注释仍写 3 处 EXPO_PUBLIC 白名单，与新版 env-switches 规则矛盾 | 待修 |
-| R5-23 | `docs/backlog.md:60` | C2 已修指针写 `agents.ts:119`，实际 signal 下传在 `agents.ts:144-149` / `toolLoop.ts:116-121` | 待修 |
+| R5-12 | `app/App.tsx:381-383` | openRun 晚到 .then 无条件关抽屉，若用户已返回菜单/打开设置会误关当前页 | 已修（2026-12-16） |
+| R5-13 | `src/store-file.ts:309-326` | meta 合并写失败时，在飞期间新 setMeta 的版本无补写重试，flush 后仅存内存 | 已修（2026-12-16） |
+| R5-14 | `src/store-file.ts:282` | `_meta` 守卫大小写敏感，`_META` 在大小写不敏感卷与 `_meta.json` 冲突 | 已修（2026-12-16） |
+| R5-15 | `src/store-file.ts:160-176` | `_meta.json` 损坏重写成功后不清 readFailures，getLastLoadError 永久返回旧错 | 已修（2026-12-16） |
+| R5-16 | `src/llm.ts:265-283` | HTTP 200 合法 JSON 但无 choices（`{}`）仍判 LLM 可达 | 已修（2026-12-16） |
+| R5-17 | `src/llm.ts:183,204,264` | LLM 探测 fetch/body 无超时，面板可卡在 checking | 已修（2026-12-16） |
+| R5-18 | `test/use-analysis.test.ts:229-240` | cancel 复位测试假绿：runner 立即 resolve，cancel 从未执行 | 已修（2026-12-16） |
+| R5-19 | `docs/code-review-2026-12-15.md:16-19,229` | 文档称全部已补回归测试，但 e2e/桌面/spec 多项仅人工/代码复核 | 已修（2026-12-16，改分层口径） |
+| R5-20 | `test/architecture.test.ts:122-134,296-306,373-380` | 契约 6 无正例且逐行 scan 漏多行 envValue；契约 5 模板模式漏字符串拼接 key | 已修（2026-12-16） |
+| R5-21 | `.trellis/spec/testing.md:15`、`ts/index.md:105`、`architecture.md:103-108`、`README.md:126-131` | 门禁改动后文档漂移（typecheck 范围、release 流程、七处 vs 10 字段） | 已修（2026-12-16） |
+| R5-22 | `src/env.ts:4-5` | 注释仍写 3 处 EXPO_PUBLIC 白名单，与新版 env-switches 规则矛盾 | 已修（2026-12-16） |
+| R5-23 | `docs/backlog.md:60` | C2 已修指针写 `agents.ts:119`，实际 signal 下传在 `agents.ts:144-149` / `toolLoop.ts:116-121` | 已修（2026-12-16） |

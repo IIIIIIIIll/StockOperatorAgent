@@ -22,7 +22,8 @@
 //                  | {type:'snapshot', id, snapshot} | {type:'settings-saved', id}
 //                  | {type:'settings-key-request'} | {type:'error', id?, message}
 //   main -> child: {type:'op', id, op, args} | {type:'snapshot', id}
-//                  | {type:'settings-save', id, json} | {type:'settings-key', key}
+//                  | {type:'settings-save', id, json}
+//                  | {type:'settings-key', key, reason}
 //                  | {type:'shutdown'}
 //   {type:'op'} args pass checkStoreOpArgs (src/storeOps.ts) before dispatch
 //   — malformed or path-separator-bearing args never reach the store.
@@ -35,7 +36,12 @@
 import { mkdirSync } from 'node:fs';
 import { createAppServer } from '../app/server.mjs';
 import { setLogDir } from '../app/lib/logs-server.cjs';
-import { createNodeFileStore, encryptedSettingsFileSystem, nodeSettingsFileSystem } from '../src/store-node.ts';
+import {
+  createNodeFileStore,
+  encryptedSettingsFileSystem,
+  isSettingsEnvelope,
+  nodeSettingsFileSystem,
+} from '../src/store-node.ts';
 import { checkStoreOpArgs } from '../src/storeOps.ts';
 
 // Aligned with app/lib/settingsStore.ts RN_SETTINGS_FILE.
@@ -81,11 +87,18 @@ let server = null;
 // S7:settings 落盘 —— 主进程经 OS 安全存储(safeStorage)下发的 32 字节 key 加密
 // 成 AES-256-GCM 信封;拿不到 key(平台无安全存储)才退回明文 + 告警。
 let settingsFs = null;
+// R5-01:明文回退时必须能识别残存的加密信封（无 key 解不开）→ 先备份，禁止覆盖。
+let settingsEncrypted = false;
 
 // 主进程的 key 回包:主进程可能在 child 发请求前就把 ready 前的工作做完了,
 // 但 IPC 是异步的 —— 这里用一个只 resolve 一次的 promise 接住。
 const SETTINGS_KEY_TIMEOUT_MS = 3000;
 let resolveSettingsKey = null;
+const SETTINGS_KEY_REASON_LABELS = {
+  timeout: '主进程超时',
+  'read-failed': 'key 读取/解密失败',
+  'write-failed': 'key 落盘失败',
+};
 
 // Flush pending writes, close store + server, then exit. Used by both the
 // shutdown message and parent disconnect, so no orphan survives main's death.
@@ -143,16 +156,18 @@ function createSettingsFs(dir) {
     send({ type: 'settings-key-request' });
   });
   const timeout = new Promise((resolve) => {
-    setTimeout(() => resolve(undefined), SETTINGS_KEY_TIMEOUT_MS).unref?.();
+    setTimeout(() => resolve({ key: null, reason: 'timeout' }), SETTINGS_KEY_TIMEOUT_MS).unref?.();
   });
-  return Promise.race([keyPromise, timeout]).then((key) => {
+  return Promise.race([keyPromise, timeout]).then((answer) => {
     resolveSettingsKey = null;
+    const key = answer?.key ?? null;
+    const reason = answer?.reason ?? null;
     if (Buffer.isBuffer(key) && key.length === 32) {
+      settingsEncrypted = true;
       return encryptedSettingsFileSystem(dir, key);
     }
-    console.error(
-      `[child] 未取得设置加密 key(${key === undefined ? '主进程超时' : 'OS 安全存储不可用'})——设置将以明文落盘`,
-    );
+    const why = SETTINGS_KEY_REASON_LABELS[reason] ?? 'OS 安全存储不可用';
+    console.error(`[child] 未取得设置加密 key(${why})——设置将以明文落盘`);
     return nodeSettingsFileSystem(dir);
   });
 }
@@ -165,8 +180,11 @@ async function main() {
     if (!msg || typeof msg !== 'object') return;
     if (shuttingDown) return; // F08:关停窗口期消息直接忽略——不做 applied-then-dropped
     if (msg.type === 'settings-key') {
-      // safeStorage 不可用 → 主进程回 key:null,由下方退回明文
-      resolveSettingsKey?.(msg.key ? Buffer.from(msg.key, 'base64') : null);
+      // 拿不到 key → 主进程回 key:null + reason,由下方退回明文或备份加密设置
+      resolveSettingsKey?.({
+        key: msg.key ? Buffer.from(msg.key, 'base64') : null,
+        reason: msg.reason ?? null,
+      });
       resolveSettingsKey = null;
       return;
     }
@@ -227,13 +245,10 @@ async function main() {
   settingsFs = await createSettingsFs(settingsDir);
   let settings = null;
   const settingsFile = new settingsFs.File(settingsFs.Paths.document, SETTINGS_FILE);
-  try {
-    settings = settingsFile.exists ? settingsFile.textSync() : null;
-  } catch (err) {
-    // 加密文件解不开(key 变了 / 文件被改动 / 本次没有 OS 钥匙串)——与损坏 JSON
-    // 同口径回 null。但**绝不能就这样接着以明文写回**:下次一存就把原设置覆盖成
-    // 默认值(含 API Key 全丢)。先挪到旁边留证(文件名带时间戳),再按无设置继续。
-    console.error(`[child] 设置读取失败(按无设置处理): ${err?.message ?? err}`);
+  // 读不出的设置(解不开/损坏/无 key 的加密信封)先挪到旁边留证，再按无设置继续——
+  // 绝不能直接以明文写回覆盖掉原设置(含 API Key 全丢)。
+  const backupUnreadableSettings = (detail) => {
+    console.error(`[child] 设置读取失败(按无设置处理): ${detail}`);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const keepName = `${SETTINGS_FILE}.unreadable-${stamp}`;
     try {
@@ -242,6 +257,21 @@ async function main() {
     } catch (moveErr) {
       console.error(`[child] 设置备份失败(继续启动,但下次保存会覆盖旧文件): ${moveErr?.message ?? moveErr}`);
     }
+  };
+  try {
+    if (settingsFile.exists) {
+      const raw = settingsFile.textSync();
+      if (!settingsEncrypted && isSettingsEnvelope(raw)) {
+        // R5-01:明文后端读到加密信封（key 读取/解密失败或平台无安全存储）——
+        // textSync 不抛错但内容不是设置 JSON，必须备份，否则下次保存覆盖丢失旧设置。
+        backupUnreadableSettings('加密设置文件在无加密 key 的情况下被读取');
+        settings = null;
+      } else {
+        settings = raw;
+      }
+    }
+  } catch (err) {
+    backupUnreadableSettings(err?.message ?? err);
     settings = null;
   }
 

@@ -214,8 +214,10 @@ describe('IdbStore 内存镜像语义(对齐 InMemoryStore/Store)', () => {
       },
       onversionchange: null as ((ev: unknown) => void) | null,
     } as IdbDatabaseLike & { onversionchange: ((ev: unknown) => void) | null };
+    let opens = 0;
     const factory: IdbFactoryLike = {
       open() {
+        opens += 1;
         const req: IdbOpenRequestLike = {
           onupgradeneeded: null,
           onsuccess: null,
@@ -232,6 +234,10 @@ describe('IdbStore 内存镜像语义(对齐 InMemoryStore/Store)', () => {
     expect(typeof stubDb.onversionchange).toBe('function');
     stubDb.onversionchange?.(null);
     expect(closeCalls).toBe(1);
+    // R5-08：versionchange 后 memo 必须清空 —— 后续写重新 open，而不是拿已关闭句柄。
+    s.setMeta('k', 'v');
+    await s.flush();
+    expect(opens).toBe(2);
   });
 
   it('replaceDatas:空输入早退不清库;非空全量替换(旧行不残留)', async () => {

@@ -103,8 +103,8 @@ src/env.ts envValue(name)           typeof-process guard, single read point
 `.github/workflows/release.yml` — `v*` tag push or `workflow_dispatch`:
 - **desktop job** (matrix ubuntu/windows/macos, Node 22, bash): root
   `npm ci --omit=dev` -> `app: npm ci && npx expo export --platform web` ->
-  `desktop: npm ci && npx electron-builder --publish never`. Tag -> GitHub Release
-  upload (exe/AppImage/deb/dmg); dispatch -> Actions artifact.
+  `desktop: npm ci && npx electron-builder --publish never`. Build jobs are
+  read-only and always upload Actions artifacts (both tag push and dispatch).
 - **android job** (ubuntu, Node 22 + Java 17 Temurin): `npx expo prebuild
   --platform android --no-install` -> `node tools/configure-android-signing.mjs`
   -> `./gradlew :app:assembleRelease :app:bundleRelease` -> rename
@@ -115,6 +115,10 @@ src/env.ts envValue(name)           typeof-process guard, single read point
   patch; missing secrets -> exit 0 no-op (debug-signed fallback); invalid input ->
   non-zero, errors print env names only, never values. `app/android` is prebuild
   output, gitignored.
+- **publish job** (tag push only, needs `test` / `secret-scan` / `desktop` /
+  `android`): downloads this run's artifacts via `gh run download` and creates
+  the single GitHub Release with all installers (exe/AppImage/deb/dmg) + APK/AAB;
+  dispatch stops at Actions artifacts.
 
 ## EXPO_PUBLIC_* Secrets (compile-time inlined)
 

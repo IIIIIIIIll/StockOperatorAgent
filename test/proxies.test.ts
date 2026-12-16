@@ -455,6 +455,47 @@ describe('proxies.cjs /llm-proxy(C2 SSRF)', () => {
     await p;
     expect(writes).toEqual(['data: 1\n\n', 'data: 2\n\n']);
   });
+
+  it('R5-06:背压等待期间客户端断开（close）→ 终止转发并取消上游，不挂起', async () => {
+    const base = fakeRes();
+    const writes: string[] = [];
+    const listeners: Record<string, (() => void) | undefined> = {};
+    const res = Object.assign(base, {
+      write(chunk: unknown) {
+        writes.push(String(chunk));
+        return false; // 每块都触发背压
+      },
+      once(event: string, cb: () => void) {
+        listeners[event] = cb;
+      },
+      removeListener(event: string) {
+        delete listeners[event];
+      },
+    });
+    let canceled = false;
+    const upstream = {
+      status: 200,
+      headers: { get: (name: string) => (name === 'content-type' ? 'text/event-stream' : null) },
+      body: (async function* () {
+        try {
+          yield Buffer.from('data: 1\n\n');
+          yield Buffer.from('data: 2\n\n'); // 断开后不得再写
+        } finally {
+          canceled = true;
+        }
+      })(),
+    };
+    const p = handleLlmProxy(
+      fakeReq(JSON.stringify({ base: 'https://8.8.8.8/v1', model: 'm' })),
+      res,
+      async () => upstream,
+    );
+    await vi.waitFor(() => expect(listeners.close, '必须注册 close 逃逸监听').toBeTypeOf('function'));
+    listeners.close!();
+    await p; // 旧实现只监听 drain → 此处永久挂起
+    expect(writes).toEqual(['data: 1\n\n']);
+    expect(canceled).toBe(true);
+  });
 });
 
 describe('proxies.cjs F30(畸形 req.url → 400 不崩)', () => {
@@ -663,7 +704,7 @@ describe('handleWebSearch q 校验(08-16-desktop-app:多词查询须放行)', ()
   }
 
   it('多词查询(含空格,分析师模板 "600036 最新新闻") → 放行到 searcher', async () => {
-    expect(await statusFor('/web-search?q=' + encodeURIComponent('600036 最新新闻'))).toBe(200);
+    expect(await statusFor(`/web-search?q=${encodeURIComponent('600036 最新新闻')}`)).toBe(200);
   });
 
   it('空 q → 400,不触 searcher', async () => {
@@ -672,11 +713,11 @@ describe('handleWebSearch q 校验(08-16-desktop-app:多词查询须放行)', ()
   });
 
   it('>200 字符 → 400', async () => {
-    expect(await statusFor('/web-search?q=' + 'a'.repeat(201))).toBe(400);
+    expect(await statusFor(`/web-search?q=${'a'.repeat(201)}`)).toBe(400);
   });
 
   it('控制字符 → 400', async () => {
-    expect(await statusFor('/web-search?q=' + encodeURIComponent('abc\ndef'))).toBe(400);
+    expect(await statusFor(`/web-search?q=${encodeURIComponent('abc\ndef')}`)).toBe(400);
   });
 });
 
@@ -902,6 +943,43 @@ describe('proxies.cjs /tdx-mcp(F2 同源代理)', () => {  it('固定目标转�
     expect(res.calls[0].body).toBe('data: {"a":1}\n\ndata: {"b":2}\n\n'); // 逐块内容完整
   });
 
+  it('R5-06:/tdx-mcp 背压期间客户端断开（error）→ 终止转发并取消上游', async () => {
+    const base = fakeRes();
+    const writes: string[] = [];
+    const listeners: Record<string, (() => void) | undefined> = {};
+    const res = Object.assign(base, {
+      write(chunk: unknown) {
+        writes.push(String(chunk));
+        return false;
+      },
+      once(event: string, cb: () => void) {
+        listeners[event] = cb;
+      },
+      removeListener(event: string) {
+        delete listeners[event];
+      },
+    });
+    let canceled = false;
+    const upstream = {
+      status: 200,
+      headers: { get: (name: string) => (name === 'content-type' ? 'text/event-stream' : null) },
+      body: (async function* () {
+        try {
+          yield Buffer.from('data: 1\n\n');
+          yield Buffer.from('data: 2\n\n');
+        } finally {
+          canceled = true;
+        }
+      })(),
+    };
+    const p = handleTdxMcp(fakeReq('{}', {}, '/tdx-mcp'), res, async () => upstream);
+    await vi.waitFor(() => expect(listeners.error, '必须注册 error 逃逸监听').toBeTypeOf('function'));
+    listeners.error!();
+    await p;
+    expect(writes).toEqual(['data: 1\n\n']);
+    expect(canceled).toBe(true);
+  });
+
   it('Mcp-Session-Id 响应头透传(有则带,无则不带)', async () => {
     const resWith = fakeRes();
     await handleTdxMcp(
@@ -910,8 +988,11 @@ describe('proxies.cjs /tdx-mcp(F2 同源代理)', () => {  it('固定目标转�
       async () => ({
         status: 200,
         headers: {
-          get: (name: string) =>
-            name === 'content-type' ? 'application/json' : name === 'Mcp-Session-Id' ? 'sess-42' : null,
+          get: (name: string) => {
+            if (name === 'content-type') return 'application/json';
+            if (name === 'Mcp-Session-Id') return 'sess-42';
+            return null;
+          },
         },
         body: null,
       }),

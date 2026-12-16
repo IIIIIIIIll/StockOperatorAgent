@@ -27,12 +27,20 @@ type RunnerImpl = (ticker: string, opts?: RunOptions) => Promise<FinalReport | u
 function makeFakeRunner(impl?: RunnerImpl) {
   const listeners = new Set<(e: PipelineEvent) => void>();
   const runs: Array<{ ticker: string; opts?: RunOptions }> = [];
+  let abortCalls = 0;
   const fake: PipelineRunner & {
     runs: typeof runs;
     emit(e: PipelineEvent): void;
     listenerCount(): number;
+    abortCalls(): number;
   } = {
     runs,
+    abort() {
+      abortCalls += 1;
+    },
+    abortCalls() {
+      return abortCalls;
+    },
     subscribe(fn) {
       listeners.add(fn);
       return () => {
@@ -1044,6 +1052,84 @@ describe('AnalysisController 采集失败代数守卫(R4-03)', () => {
   });
 });
 
+// ─── R5-03:看门狗后迟到的 preflight / 外尾拒绝不得覆盖中止横幅 ──────────
+describe('AnalysisController 看门狗后迟到拒绝(R5-03)', () => {
+  it('看门狗中止后 preflight 迟到拒绝:保留中止横幅', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = Promise.withResolvers<void>();
+      const h = makeHarness({
+        overrides: {
+          storeReady: () => gate.promise,
+        },
+      });
+      const p = h.ctrl.start('600036', 'cn');
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(h.snap().error).toContain('无任何进展');
+
+      gate.reject(new Error('storeReady 迟到失败'));
+      await p;
+      expect(h.snap().error).toContain('无任何进展');
+      expect(h.snap().error).not.toContain('启动失败');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('看门狗中止后 fetchIntel 迟到拒绝:保留中止横幅', async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = Promise.withResolvers<Record<string, never>>();
+      const h = makeHarness({
+        overrides: {
+          fetchIntel: () => gate.promise,
+        },
+      });
+      const p = h.ctrl.start('600036', 'cn');
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(h.snap().error).toContain('无任何进展');
+
+      gate.reject(new Error('情报查询迟到失败'));
+      await p;
+      expect(h.snap().error).toContain('无任何进展');
+      expect(h.snap().error).not.toContain('情报查询迟到失败');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ─── R5-05:web/桌面渲染层也必须 await storeReady ─────────────────────────────
+describe('AnalysisController web 启动前置(R5-05)', () => {
+  it('platform=web 冷启动点击:storeReady 未 resolve 前不得 collect', async () => {
+    const gate = Promise.withResolvers<void>();
+    let collectCalled = false;
+    const h = makeHarness({
+      overrides: {
+        platform: 'web',
+        storeReady: () => gate.promise,
+        collect: async (ticker) => {
+          collectCalled = true;
+          return {
+            ticker,
+            f10Text: '',
+            snapshot: null,
+            name: '测试股',
+            capital: null,
+          };
+        },
+      },
+    });
+    const p = h.ctrl.start('600036', 'cn');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(collectCalled).toBe(false); // 旧实现 platform==='web' 直接跳过 ensureStoreReady
+
+    gate.resolve();
+    await p;
+    expect(collectCalled).toBe(true);
+  });
+});
+
 // ─── S5:看门狗中止后迟到的降级 done 不得清掉中止横幅 ─────────────────────────
 describe('AnalysisController 迟到降级 done(S5)', () => {
   it('看门狗中止后迟到的 degraded done:保留中止横幅,不置 hasDone/lastRun', async () => {
@@ -1089,5 +1175,29 @@ describe('AnalysisController.dispose(L6-7)', () => {
     h.ctrl.dispose();
     expect(() => h.ctrl.dispose()).not.toThrow();
     expect(h.runner.listenerCount()).toBe(0);
+  });
+
+  it('R5-04:在飞运行 dispose → 成代作废、running 复位、停保活并中止 runner', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const h = makeHarness({
+      runnerImpl: async () => {
+        entered.resolve();
+        await release.promise;
+        return undefined;
+      },
+    });
+    const p = h.ctrl.start('600036', 'cn');
+    await entered.promise;
+    expect(h.snap().running).toBe(true);
+
+    h.ctrl.dispose();
+    expect(h.snap().running).toBe(false);
+    expect(h.keepAlive.stops).toBeGreaterThanOrEqual(1);
+    expect(h.runner.abortCalls()).toBeGreaterThanOrEqual(1);
+
+    release.resolve();
+    await p;
+    expect(h.snap().running).toBe(false);
   });
 });

@@ -159,7 +159,13 @@ export class FileStore implements StoreLike {
     baseDir: string,
     names: string[],
   ): Promise<{ consumed: boolean }> {
-    const source = [META_FILE, LEGACY_META_FILE].find((n) => names.includes(n)) ?? null;
+    // R5-14:Windows/macOS 大小写不敏感卷上 `_META.json` 就是 `_meta.json`；
+    // 按小写匹配，否则 meta 会被当 ticker 读入。
+    // 旧名 meta.json 保持精确匹配 —— 合法的 ticker「META」落盘就是 META.json，
+    // 大小写不敏感匹配会把它的数据吞掉。
+    const source =
+      names.find((n) => n.toLowerCase() === META_FILE) ??
+      (names.includes(LEGACY_META_FILE) ? LEGACY_META_FILE : null);
     if (source === null) return { consumed: false };
     let text: string | null;
     try {
@@ -181,7 +187,7 @@ export class FileStore implements StoreLike {
     if (!isMetaMap(rows)) {
       // 新名不是 meta 形状 = 真损坏;旧名可能是被覆盖的行情文件 → 交回 ticker
       // 分支再试一次(否则那条 ticker 的历史会连同旧 meta 一起被丢掉)。
-      if (source === META_FILE) {
+      if (source.toLowerCase() === META_FILE) {
         logError(`FileStore 跳过 meta 文件(形状不符):${source}`);
         this.noteLoadFailure(source, '形状不符');
         return { consumed: true };
@@ -214,7 +220,7 @@ export class FileStore implements StoreLike {
     // 走不进下方分支,由命名契约天然跳过。
     for (const name of names) {
       try {
-        if (name === META_FILE) continue;
+        if (name.toLowerCase() === META_FILE) continue;
         if (meta.consumed && name === LEGACY_META_FILE) continue;
         if (name.endsWith('.json')) {
           const ticker = name.slice(0, -'.json'.length);
@@ -279,7 +285,7 @@ export class FileStore implements StoreLike {
     // F1 纵深:合法 ticker 不可能生成 '_meta.json'(market.ts 正则 ^[A-Za-z]…),
     // 但 storeOps.isTicker 只拒路径分隔符 —— 若注入路径传来 '_meta' 会覆写
     // meta KV,此处硬拦并记录,不排队。
-    if (fileName === META_FILE) {
+    if (fileName.toLowerCase() === META_FILE) {
       const msg = `FileStore 拒绝写入与 meta 同名的 ticker:${ticker}`;
       this.persistErrors.set(`ticker:${ticker}`, msg);
       logError(msg);
@@ -317,7 +323,19 @@ export class FileStore implements StoreLike {
         do {
           writtenVersion = this.metaVersion;
           const { fs, baseDir } = await this.backend();
-          await fs.writeFile(joinPath(baseDir, META_FILE), JSON.stringify(Object.fromEntries(this.meta)));
+          try {
+            await fs.writeFile(joinPath(baseDir, META_FILE), JSON.stringify(Object.fromEntries(this.meta)));
+          } catch (err) {
+            // R5-13:写失败且在飞期间又有新 setMeta（版本落后）→ 用最新内存态
+            // 再试一次；无新版本则上抛让 enqueue 记账。
+            if (this.metaVersion !== writtenVersion) continue;
+            throw err;
+          }
+          // R5-15:meta 已被重写覆盖 —— 读侧「已跳过 _meta.json」的记账失效。
+          // 清掉大小写变体与旧名，避免 getLastLoadError 永久返回旧错。
+          for (const name of [...this.readFailures.keys()]) {
+            if (name.toLowerCase() === META_FILE || name === LEGACY_META_FILE) this.readFailures.delete(name);
+          }
         } while (this.metaVersion !== writtenVersion);
       } finally {
         this.metaWriteScheduled = false;

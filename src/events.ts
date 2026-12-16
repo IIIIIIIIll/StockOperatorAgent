@@ -260,7 +260,7 @@ export function createPipelineRunner(store: StoreLike): PipelineRunner {
         // .catch 仅防「图早退/节点未跑到」时的 unhandled rejection;取消语义不变
         // —— 角色 await 同一个 promise,仍会收到 AbortError。
         const materials = roles.some((r) => r.nodeName === 'information_analyst')
-          ? prefetchMaterials(ticker, { client: opts.billionsClient, signal })
+          ? prefetchMaterials(ticker, { client: opts.billionsClient, signal, market })
           : undefined;
         materials?.catch(() => {});
         const graph = makeInvestmentCommittee(config, updater, llm as never, opts.tools, { materials, market, roles });

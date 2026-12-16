@@ -134,6 +134,24 @@ function scan(
   return out;
 }
 
+/** R5-20:整文件扫描（剥注释后按行拼回）—— 捕获跨行调用，如
+ *  `envValue(\n  'EXPO_PUBLIC_...'\n)`；逐行 scan 会漏掉这类形态。 */
+function scanJoined(
+  files: string[],
+  test: (text: string, file: string) => boolean,
+  skipFile?: (file: string) => boolean,
+): string[] {
+  const out: string[] = [];
+  for (const file of files) {
+    if (skipFile?.(file)) continue;
+    const text = stripComments(file)
+      .map((l) => l.text)
+      .join('\n');
+    if (test(text, file)) out.push(file);
+  }
+  return out;
+}
+
 /** 静态白名单表(ts-set-map 规则:静态 string 键查找用 Record,不用 Set)。 */
 type Whitelist = Record<string, true>;
 
@@ -293,6 +311,7 @@ describe('契约 4:src 无 declare global 含 DOM 全局名(允许自定义名)'
 // 断言:src/app 其余文件不得再裸写这些跨会话持久化键(键漂移 → 旧数据读不到)。
 const META_WHITELIST: Whitelist = { 'src/metaKeys.ts': true, 'app/data/demo.json': true };
 // yahoo-capital:${t} 已由 /capital:\$\{/ 子串覆盖；补齐其余五个模板（R4-20）。
+// R5-20：补字面量前缀模式（`'unadjusted:' + ticker` 拼接不走模板插值）。
 const META_PATTERNS = [
   /demo:f10/,
   /f10:\$\{/,
@@ -303,6 +322,7 @@ const META_PATTERNS = [
   /unadjusted:\$\{/,
   /overview-stale:\$\{/,
   /demo-data:\$\{/,
+  /['"`](?:f10|capital|name|yahoo-profile|yahoo-annual|yahoo-capital|unadjusted|overview-stale|demo-data):/,
   /600036/,
 ];
 
@@ -322,6 +342,7 @@ describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo
       'demo:f10', 'f10:${t}', 'capital:${t}', 'yahoo-capital:${t}',
       'yahoo-profile:${t}', 'yahoo-annual:${t}', 'name:${t}', 'unadjusted:${t}',
       'overview-stale:${t}', 'demo-data:${t}', '600036',
+      "'unadjusted:' + ticker", '"yahoo-profile:" + ticker', "`f10:${ticker}`",
     ];
     for (const sample of samples) {
       expect(META_PATTERNS.some((p) => p.test(sample)), `未命中: ${sample}`).toBe(true);
@@ -344,39 +365,45 @@ describe('契约 5:src+app 无 meta 键裸字面量(metaKeys.ts 定义面 + demo
 //   app/lib/*.cjs(server.mjs / logs-server.cjs 等)是 Node-only 服务端基建,
 //   不入 metro 图,读 PORT/HOST/SOA_LOG_DIR 属合法 Node 配置,不在断言面。
 const ENV_SINGLE_POINT: Whitelist = { 'src/env.ts': true };
+const ENV_WRITE_RE = /process\.env(\[[^\]]*\]|\.[A-Za-z_$][\w$]*)?\s*=(?!=)/;
+const ENV_DELETE_RE = /delete\s+process\.env/;
+const isEnvWriteLine = (t: string): boolean => ENV_WRITE_RE.test(t) || ENV_DELETE_RE.test(t);
+/** 逐 occurrence 判断:剔除 EXPO_PUBLIC_* 直接成员访问后仍有 process.env → 违规。 */
+const isEnvReadViolation = (t: string): boolean => {
+  if (isEnvWriteLine(t)) return false;
+  const withoutExpo = t.replace(/process\.env\.EXPO_PUBLIC_[A-Za-z0-9_]+/g, '');
+  return /process\.env/.test(withoutExpo);
+};
+const DYNAMIC_EXPO_RE = /envValue\(\s*['\"`]EXPO_PUBLIC_/;
 
 describe('契约 6:process.env 零写入;读取仅 src/env.ts + EXPO_PUBLIC 直读', () => {
   it('process.env 赋值/delete 零处(src+app TS/TSX)', () => {
-    const violations = scan(
-      [...SRC_TS, ...APP_TS],
-      (t) => /process\.env(\[[^\]]*\]|\.[A-Za-z_$][\w$]*)?\s*=(?!=)/.test(t) || /delete\s+process\.env/.test(t),
-    );
+    const violations = scan([...SRC_TS, ...APP_TS], (t) => isEnvWriteLine(t));
     expect(violations, 'process.env 写入零容忍(配置经 setCapabilitySwitches/envValue 显式通道)').toEqual([]);
   });
 
   it('process.env 读取仅 src/env.ts 与 EXPO_PUBLIC_* 直接成员访问', () => {
-    const violations = scan(
-      [...SRC_TS, ...APP_TS],
-      (t) => {
-        // 跳过写入行(上面断言已单独覆盖;避免同一条目双报)
-        if (/process\.env(\[[^\]]*\]|\.[A-Za-z_$][\w$]*)?\s*=(?!=)/.test(t) || /delete\s+process\.env/.test(t)) return false;
-        // 逐 occurrence 判断:EXPO_PUBLIC_* 直接成员访问(Metro 内联白名单)剔除后,
-        // 仍有 process.env 残留 → 违规(同行使两条读取时也能各自判定)。
-        const withoutExpo = t.replace(/process\.env\.EXPO_PUBLIC_[A-Za-z0-9_]+/g, '');
-        return /process\.env/.test(withoutExpo);
-      },
-      (f) => f in ENV_SINGLE_POINT,
-    );
+    const violations = scan([...SRC_TS, ...APP_TS], (t) => isEnvReadViolation(t), (f) => f in ENV_SINGLE_POINT);
     expect(violations, 'process.env 读取收敛到 src/env.ts envValue 单点(EXPO_PUBLIC_* 直接成员访问除外)').toEqual([]);
   });
 
-  it("envValue('EXPO_PUBLIC_*') 动态读取同样违规(babel 无法内联)", () => {
-    const violations = scan(
+  it("envValue('EXPO_PUBLIC_*') 动态读取同样违规(babel 无法内联,含跨行调用)", () => {
+    const violations = scanJoined(
       [...SRC_TS, ...APP_TS],
-      (t) => /envValue\(\s*['"`]EXPO_PUBLIC_/.test(t),
+      (t) => DYNAMIC_EXPO_RE.test(t),
       (f) => f in ENV_SINGLE_POINT,
     );
     expect(violations, 'EXPO_PUBLIC_* 必须是直接成员访问 process.env.EXPO_PUBLIC_*;envValue 查表逃逸 babel 静态内联').toEqual([]);
+  });
+
+  it('正例样本:直接 EXPO_PUBLIC 豁免、其他 process.env 违规、跨行 envValue 能抓', () => {
+    expect(isEnvReadViolation('const k = process.env.EXPO_PUBLIC_TAVILY_API_KEY;')).toBe(false);
+    expect(isEnvReadViolation('const k = process.env.LLM_API_KEY;')).toBe(true);
+    expect(isEnvReadViolation('process.env.FOO = process.env.EXPO_PUBLIC_BAR;')).toBe(false); // 写入行单列
+    expect(DYNAMIC_EXPO_RE.test("envValue('EXPO_PUBLIC_LOG_ENDPOINT')")).toBe(true);
+    const multiline = ["const v = envValue(", "  'EXPO_PUBLIC_LOG_ENDPOINT',", ');'].join('\n');
+    expect(DYNAMIC_EXPO_RE.test(multiline)).toBe(true);
+    expect(DYNAMIC_EXPO_RE.test('envValue(process.env.EXPO_PUBLIC_LOG_ENDPOINT)')).toBe(false);
   });
 });
 
@@ -669,5 +696,31 @@ describe('契约 16:LLM 传输单点(FR11×DP6)', () => {
     const app = fs.readFileSync('app/App.tsx', 'utf8');
     expect(app, 'App 必须从 src/llm.ts 取实现并当值注入').toMatch(/from '\.\.\/src\/llm\.ts'/);
     expect(app).toMatch(/probeReachability=\{probeLlmReachability\}/);
+  });
+});
+
+// ─── R5-10:STALE_CELLS 三键与 L6-8 useMemo 包装契约 ──────────────────────
+// 删掉这些实现仍会全绿 —— 用源码契约把它们钉住（R4-25 / L6-8 的回归护栏）。
+describe('R5-10:概览陈旧标记与 styles useMemo 契约', () => {
+  it('DataScreen 的 STALE_CELLS 映射覆盖 change_percent / 60d / ytd', () => {
+    const dataScreen = fs.readFileSync('app/screens/DataScreen.tsx', 'utf8');
+    expect(dataScreen).toMatch(/change_percent:\s*\['涨跌幅'\]/);
+    expect(dataScreen).toMatch(/change_percent_60d:\s*\['60日'\]/);
+    expect(dataScreen).toMatch(/change_percent_ytd:\s*\['YTD'\]/);
+  });
+
+  it('L6-8 样式表经 React.useMemo 稳定引用（每次渲染不重建）', () => {
+    const files = [
+      'app/components/ReportContent.tsx',
+      'app/screens/DataScreen.tsx',
+      'app/screens/HistoryPanel.tsx',
+      'app/screens/SettingsPanel.tsx',
+    ];
+    for (const file of files) {
+      const src = fs.readFileSync(file, 'utf8');
+      expect(src, `${file} 的 styles 必须用 React.useMemo 包住`).toMatch(
+        /const styles = React\.useMemo\(\(\) => makeStyles\(theme\), \[theme\]\);/,
+      );
+    }
   });
 });

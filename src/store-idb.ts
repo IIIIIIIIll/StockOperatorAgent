@@ -70,7 +70,11 @@ type IdbDatabaseWithVersionChange = IdbDatabaseLike & {
   onversionchange?: ((ev: unknown) => void) | null;
 };
 
-function openDb(factory: IdbFactoryLike | undefined, dbName: string): Promise<IdbDatabaseLike> {
+function openDb(
+  factory: IdbFactoryLike | undefined,
+  dbName: string,
+  onVersionChange?: () => void,
+): Promise<IdbDatabaseLike> {
   return new Promise<IdbDatabaseLike>((resolve, reject) => {
     if (!factory) {
       reject(new Error('IndexedDB 不可用:web 外无 indexedDB 全局(测试需注入 fake-indexeddb factory)'));
@@ -107,6 +111,9 @@ function openDb(factory: IdbFactoryLike | undefined, dbName: string): Promise<Id
         } catch {
           /* 旧连接关闭失败不阻断其他标签页升级 */
         }
+        // R5-08:连接被其他标签页升级关闭后必须清 memo —— 旧实现只 close,
+        // 后续 ready()/open() 拿回已关闭句柄,所有写事务失败直到刷新页面。
+        onVersionChange?.();
       };
       resolve(db);
     };
@@ -170,7 +177,10 @@ export class IdbStore implements StoreLike {
   private async open(): Promise<IdbDatabaseLike> {
     // F04:与 ready() 同款 memo 复位——open 失败可重试,不缓存拒绝
     try {
-      this.dbPromise ??= openDb(this.factory, this.dbName).then(async (db) => {
+      this.dbPromise ??= openDb(this.factory, this.dbName, () => {
+        this.dbPromise = null;
+        this.readyPromise = null;
+      }).then(async (db) => {
         await this.hydrate(db);
         return db;
       });

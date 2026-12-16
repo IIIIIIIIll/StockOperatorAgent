@@ -57,7 +57,7 @@ node --experimental-transform-types tools/probe.mts AAPL      # 美股
 4. 测试与类型检查：
 
 ```bash
-npm test && npm run typecheck   # vitest 全绿 + tsc --noEmit
+npm test && npm run typecheck   # vitest 全绿 + 三套 tsconfig tsc --noEmit
 ```
 
 ![基础界面](docs/start_page.png)
@@ -123,13 +123,13 @@ Actions artifact 供自测。
 
 ### 发版步骤
 
-1. 更新**七处** `version`（如 `1.1.0`）：根 `package.json`、
+1. 更新**十个 version 字段**（如 `1.1.0`）：根 `package.json`、
    `desktop/package.json`、`app/package.json`、`app/app.json`，以及三份
    lockfile（`package-lock.json` / `desktop/package-lock.json` /
-   `app/package-lock.json`，每份要改**顶层**与 `packages[""].version` 两个字段）。
-   门禁（`release.yml` 的「Verify versions match release tag」）逐个校验这七处，
-   差一处就在 tag 路径上直接红 —— 2026-11-29 发 1.0.6 时就是只改了四处、
-   三份 lockfile 停在 1.0.5 而挂在这里。
+   `app/package-lock.json`，每份要改**顶层**与 `packages[""].version` 两个字段，
+   4 + 3×2 = 10 字段）。门禁（`release.yml` 的「Verify versions match release tag」）
+   逐个校验这 10 个字段，差一处就在 tag 路径上直接红 —— 2026-11-29 发 1.0.6 时
+   就是只改了四处、三份 lockfile 停在 1.0.5 而挂在这里。
 2. 推导 Android `versionCode` 并一起提交：
 
    ```bash
@@ -138,7 +138,7 @@ Actions artifact 供自测。
 
    `test/app-config.test.ts` 断言 `versionCode === major*10000 + minor*100 + patch`，
    而 `test` job 跑在 CI 的 derive 步骤**之前** —— 忘跑这步 `v*` tag 直接红。
-3. 打 tag 并推送（tag 必须为 `v<version>`，与上述七处 version 对齐）：
+3. 打 tag 并推送（tag 必须为 `v<version>`，与上述 10 个 version 字段对齐）：
 
    ```bash
    git tag v1.1.0

@@ -14,6 +14,8 @@ export interface DrawerController {
   isOpen: boolean;
   /** ✕ / 遮罩:收起抽屉(任何页都可直接关)。 */
   close(): void;
+  /** R5-12:仅当仍停在历史页时收起（异步 openRun 成功后调用，避免误关用户已切到的页）。 */
+  closeIfHistory(): void;
   /** ← 或 ☰ 首次打开:回到一级菜单。 */
   showMenu(): void;
   /** 菜单 →「设置」。 */
@@ -33,9 +35,18 @@ export function nextDrawerPageOnBack(page: DrawerPage): DrawerPage | null {
   return page === 'menu' ? 'closed' : 'menu'; // 二级页 → 回菜单;菜单 → 收起
 }
 
+/** R5-12:openRun 异步完成后抽屉页的归宿 —— 仅成功且仍在历史页才关；
+ *  读取期间用户已返回菜单/打开设置则保持当前页。 */
+export function drawerPageAfterOpenResult(page: DrawerPage, opened: boolean): DrawerPage {
+  return opened && page === 'history' ? 'closed' : page;
+}
+
 export function useDrawer(): DrawerController {
   const [page, setPage] = React.useState<DrawerPage>('closed');
   const close = React.useCallback(() => setPage('closed'), []);
+  const closeIfHistory = React.useCallback(() => {
+    setPage((p) => drawerPageAfterOpenResult(p, true));
+  }, []);
   const showMenu = React.useCallback(() => setPage('menu'), []);
   const showSettings = React.useCallback(() => setPage('settings'), []);
   const showHistory = React.useCallback(() => setPage('history'), []);
@@ -49,5 +60,5 @@ export function useDrawer(): DrawerController {
     setPage(next);
     return true;
   }, [page]);
-  return { page, isOpen: page !== 'closed', close, showMenu, showSettings, showHistory, toggle, handleBack };
+  return { page, isOpen: page !== 'closed', close, closeIfHistory, showMenu, showSettings, showHistory, toggle, handleBack };
 }

@@ -174,7 +174,7 @@ interface SettingsEnvelope {
 }
 
 /** 旧明文文件没有 soa_enc 字段 —— 读到就当明文,下次保存自动升级为信封。 */
-function isSettingsEnvelope(text: string): boolean {
+export function isSettingsEnvelope(text: string): boolean {
   return text.trimStart().startsWith('{') && text.includes('"soa_enc"');
 }
 

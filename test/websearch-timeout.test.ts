@@ -3,6 +3,8 @@
 // mock 框架);makeProxySearcher 不加超时(server race 兜底)一并钉死。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ddgSearcher, defaultSearcher, makeProxySearcher } from '../src/webSearch.ts';
+import { prefetchMaterials } from '../src/prefetch.ts';
+import { fromEnv, setCapabilitySwitches } from '../src/switches.ts';
 
 interface RecordedCall {
   url: string;
@@ -112,6 +114,70 @@ describe('webSearch 直连单请求超时(C6:每请求 20s,非全链)', () => {
     await assertion;
     expect(calls[2]?.url).toContain('https://duckduckgo.com/news.js'); // 第三跳 = news.js JSON
     expect(calls[2].signal?.aborted).toBe(true);
+  });
+
+  it('R5-07:DDG html 响应头到达但 body 卡住 → 20s 响应体读取超时', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as unknown as typeof fetch,
+    );
+    const p = ddgSearcher('招行业绩');
+    const assertion = expect(p).rejects.toMatchObject({ message: 'DuckDuckGo 响应体读取超时(20s)' });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await assertion;
+  });
+
+  it('R5-07:Tavily 响应体卡住 → 20s 响应体读取超时', async () => {
+    vi.useFakeTimers();
+    const prevKey = process.env.TAVILY_API_KEY;
+    const prevExpo = process.env.EXPO_PUBLIC_TAVILY_API_KEY;
+    process.env.TAVILY_API_KEY = 'test-key';
+    delete process.env.EXPO_PUBLIC_TAVILY_API_KEY;
+    try {
+      vi.stubGlobal(
+        'fetch',
+        (async () =>
+          new Response(new ReadableStream({ start() {} }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })) as unknown as typeof fetch,
+      );
+      const searcher = defaultSearcher();
+      const p = searcher('招行业绩');
+      const assertion = expect(p).rejects.toMatchObject({
+        code: 'timeout',
+        message: 'Tavily 响应体读取超时(20s)',
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await assertion;
+    } finally {
+      if (prevKey === undefined) delete process.env.TAVILY_API_KEY;
+      else process.env.TAVILY_API_KEY = prevKey;
+      if (prevExpo !== undefined) process.env.EXPO_PUBLIC_TAVILY_API_KEY = prevExpo;
+    }
+  });
+
+  it('R5-07:prefetch 联网回退挂起时 signal 取消 → 立即 AbortError', async () => {
+    const base = fromEnv();
+    setCapabilitySwitches({ ...base, billions: false, webSearch: true });
+    try {
+      let called = false;
+      const controller = new AbortController();
+      const pending = prefetchMaterials('AAPL', {
+        signal: controller.signal,
+        searcher: () => {
+          called = true;
+          return new Promise<never>(() => {});
+        },
+      });
+      const assertion = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(called).toBe(true));
+      controller.abort();
+      await assertion;
+    } finally {
+      setCapabilitySwitches(base);
+    }
   });
 
   it('makeProxySearcher 不加超时(server race 兜底):裸 fetch 无 signal', async () => {

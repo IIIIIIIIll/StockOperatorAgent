@@ -8,7 +8,7 @@ import { detectPlatform } from './log.ts';
 import { envValue } from './env.ts';
 import { getCapabilitySwitches, WEB_SEARCH_DEFAULT_MAX_CALLS } from './switches.ts';
 import type { ToolLike } from './toolLoop.ts';
-import { fetchWithTimeout } from './yahoo/yahooClient.ts';
+import { fetchWithTimeout, readBodyWithTimeout } from './yahoo/yahooClient.ts';
 import { searchFailureText } from './degradation.ts';
 
 /** 直连出网单请求超时(C6):20s/请求(html → vqd → news.js 最坏串行 3 请求,
@@ -67,7 +67,9 @@ function tavilySearcher(apiKey: string): (query: string) => Promise<SearchResult
       'Tavily',
     );
     if (!resp.ok) throw new Error(`Tavily HTTP ${resp.status}`);
-    const data = (await resp.json()) as { results?: Array<{ title: string; url: string; content: string }> };
+    const data = (await readBodyWithTimeout(() => resp.json(), FETCH_TIMEOUT_MS, 'Tavily')) as {
+      results?: Array<{ title: string; url: string; content: string }>;
+    };
     return (data.results ?? []).map((r) => ({ title: r.title, link: r.url, snippet: r.content }));
   };
 }
@@ -208,7 +210,7 @@ export function parseDdgHtml(html: string): SearchResult[] {
 async function fetchVqd(query: string, _fetch: typeof fetch = fetch): Promise<string> {
   const resp = await fetchWithTimeout(_fetch, `https://duckduckgo.com/?q=${encodeURIComponent(query)}`, {}, FETCH_TIMEOUT_MS, 'DuckDuckGo');
   if (!resp.ok) throw new Error(`DuckDuckGo 前端 HTTP ${resp.status}`);
-  const html = await resp.text();
+  const html = await readBodyWithTimeout(() => resp.text(), FETCH_TIMEOUT_MS, 'DuckDuckGo');
   const m = /vqd="([^"]+)"/.exec(html);
   if (!m) throw new Error('DuckDuckGo vqd 令牌获取失败');
   return m[1];
@@ -222,7 +224,9 @@ async function ddgNewsSearcher(query: string, _fetch: typeof fetch = fetch, regi
   const params = new URLSearchParams({ l: region, o: 'json', noamp: '1', q: query, vqd, p: '-1' });
   const resp = await fetchWithTimeout(_fetch, `https://duckduckgo.com/news.js?${params.toString()}`, {}, FETCH_TIMEOUT_MS, 'DuckDuckGo');
   if (!resp.ok) throw new Error(`DuckDuckGo news HTTP ${resp.status}`);
-  const data = (await resp.json()) as { results?: Array<{ title?: string; url?: string; excerpt?: string; date?: number }> };
+  const data = (await readBodyWithTimeout(() => resp.json(), FETCH_TIMEOUT_MS, 'DuckDuckGo')) as {
+    results?: Array<{ title?: string; url?: string; excerpt?: string; date?: number }>;
+  };
   const results = (data.results ?? []).map((r) => ({
     title: r.title ?? '',
     link: r.url ?? '',
@@ -249,7 +253,7 @@ export async function ddgSearcher(query: string, region: string = DDG_DEFAULT_RE
     'DuckDuckGo',
   );
   if (!resp.ok) throw new Error(`DuckDuckGo HTTP ${resp.status}`);
-  const results = parseDdgHtml(await resp.text());
+  const results = parseDdgHtml(await readBodyWithTimeout(() => resp.text(), FETCH_TIMEOUT_MS, 'DuckDuckGo'));
   if (!results.length) return ddgNewsSearcher(query, fetch, region); // 反爬异常页 → news.js 回退
   return results;
 }

@@ -379,7 +379,9 @@ function AppContent() {
                     // R4-11:等 openRun 结果再决定是否关抽屉 —— 旧实现先关抽屉,
                     // 失败文案(historyError)只在已卸载的 HistoryPanel 渲染,用户看不到。
                     void a.openRun(id).then((opened) => {
-                      if (opened) drawer.close();
+                      // R5-12:异步读取期间用户可能已返回菜单/打开设置 —— 只在
+                      // 仍停在历史页时收起，晚到的关闭不得误关当前页。
+                      if (opened) drawer.closeIfHistory();
                     });
                   }}
                   onDelete={(ids) => void a.deleteRuns(ids)}

@@ -31,7 +31,8 @@
 //                     React event handlers intermittently deadlocks, see
 //                     app/lib/desktopBridge.ts header)
 //   main -> child: {type:'op', id, op, args} | {type:'snapshot', id}
-//                  | {type:'settings-save', json} | {type:'settings-key', key}
+//                  | {type:'settings-save', json}
+//                  | {type:'settings-key', key, reason}
 //                  | {type:'shutdown'}
 //   child -> main: {type:'ready', port, settings} | {type:'ack', id}
 //                  | {type:'snapshot', id, snapshot} | {type:'settings-saved'}
@@ -39,10 +40,10 @@
 
 import { app, BrowserWindow, ipcMain, safeStorage } from 'electron';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadOrCreateSettingsKey } from './settings-key.mjs';
 
 const CHILD_PATH = fileURLToPath(new URL('./child.mjs', import.meta.url));
 const PRELOAD_PATH = fileURLToPath(new URL('./preload.cjs', import.meta.url));
@@ -71,67 +72,25 @@ const pendingSnapshots = new Map(); // snapshot id -> {resolve, reject}
 const pendingSettings = new Map(); // settings-save id -> {resolve, reject}
 let mainWindow = null; // BrowserWindow ref; focused by 'second-instance' below
 // 设置加密 key(base64)。落盘时由 safeStorage(Keychain/DPAPI/libsecret) 封装 ——
-// 明文设置文件从此只有回环的 child 能看到明文。null = 本平台无安全存储。
+// 明文设置文件从此只有回环的 child 能看到明文。null = 本次没拿到 key。
 let settingsKeyB64 = null;
-
-/** 32 字节设置加密 key:优先读 OS 安全存储封装的 <userData>/settings-key.bin,
- *  不存在(ENOENT)则生成。其他读取/解密错误保留原文件并返回 null,不覆盖旧 key。
- *  可直接返回内存里的 base64 —— 只有密文会落到磁盘。
- *  用异步 API(Electron 45 起 isEncryptionAvailable/encryptString/decryptString
- *  均已 deprecated)。 */
-async function loadOrCreateSettingsKey() {
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) return null;
-  if (process.platform === 'linux') {
-    // 诊断用:basic_text = 没有真钥匙串(值只是混淆,谈不上安全);
-    // gnome_libsecret / kwallet* 才是真 OS 密钥库。
-    console.log(`[main] 安全存储后端: ${safeStorage.getSelectedStorageBackend()}`);
-  }
-  const keyFile = path.join(app.getPath('userData'), 'settings-key.bin');
-  try {
-    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(readFileSync(keyFile));
-    if (shouldReEncrypt) {
-      // 系统换了 key 或升了安全等级 → 用新 key 重包一次(失败不影响本次启动)
-      try {
-        writeFileSync(keyFile, await safeStorage.encryptStringAsync(result), { mode: 0o600 });
-      } catch (err) {
-        console.error(`[main] 设置 key 重加密失败: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-    return result;
-  } catch (err) {
-    const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    // R4-31:仅「密钥文件不存在」(ENOENT)才重建。EACCES/EIO 等瞬时读错误或解密失败
-    // 一律保留原文件并返回 null —— 重建会覆盖旧 key,让既有设置永久解不开。
-    if (code !== 'ENOENT') {
-      console.error(
-        `[main] 读取或解密设置 key 失败(保留原文件,不重建): ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return null;
-    }
-  }
-  const keyB64 = randomBytes(32).toString('base64');
-  try {
-    writeFileSync(keyFile, await safeStorage.encryptStringAsync(keyB64), { mode: 0o600 });
-  } catch (err) {
-    console.error(`[main] 设置加密 key 落盘失败: ${err instanceof Error ? err.message : String(err)}`);
-    return null; // 不阻断启动:child 会退回明文并告警
-  }
-  return keyB64;
-}
+// R5-01:没拿到 key 的原因（'unavailable'|'read-failed'|'write-failed'），
+// child 据此判断是正常明文回退还是既有加密设置不可读（需先备份）。
+let settingsKeyReason = null;
 
 // --- single instance ---------------------------------------------------------
 // Module scope = before whenReady/mkdir/spawn ever run (Electron standard
 // pattern). The loser quits without creating dirs or spawning a child.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
-} else {
+if (gotSingleInstanceLock) {
   app.on('second-instance', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
   });
+} else {
+  app.quit();
 }
 
 function nextId() {
@@ -187,7 +146,7 @@ function spawnChild(storeDir, settingsDir, logDir) {
       }
       case 'settings-key-request': {
         // child 不自己保管钥匙:每次启动向主进程要一次(safeStorage 只能在主进程用)
-        sendChild({ type: 'settings-key', key: settingsKeyB64 });
+        sendChild({ type: 'settings-key', key: settingsKeyB64, reason: settingsKeyReason });
         break;
       }
       case 'ack': {
@@ -433,7 +392,12 @@ app
     const logDir = path.join(userData, 'logs');
     for (const dir of [storeDir, settingsDir, logDir]) mkdirSync(dir, { recursive: true });
 
-    settingsKeyB64 = await loadOrCreateSettingsKey();
+    const loadedKey = await loadOrCreateSettingsKey({ safeStorage, userDataDir: userData });
+    settingsKeyB64 = loadedKey.key;
+    settingsKeyReason = loadedKey.reason;
+    if (loadedKey.reason === 'read-failed') {
+      console.error('[main] 设置 key 读取/解密失败 —— 已保留原 key 文件，child 会先备份不可读的加密设置');
+    }
     spawnChild(storeDir, settingsDir, logDir);
     registerIpc();
 

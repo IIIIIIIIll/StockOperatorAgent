@@ -12,9 +12,9 @@
 // 维度 —— 同 `src/format.ts` / `src/stockNumbers.ts` 的处理方式。
 import { collectContentItems, formatSearchItem, formatTweetItem } from './billionsFormat.ts';
 import { BillionsClient } from './billionsClient.ts';
-import { defaultSearcher, summarizeResults, webSearchEnabled, type SearchResult } from './webSearch.ts';
+import { ddgRegionForMarket, defaultSearcher, summarizeResults, webSearchEnabled, type SearchResult } from './webSearch.ts';
 import { billionsEnabled } from './switches.ts';
-import { throwIfAborted } from './timeout.ts';
+import { isAbortError, raceAbort, throwIfAborted } from './timeout.ts';
 import { warn } from './log.ts';
 import { searchFailureText, sourceEmptyText, sourceFailureText } from './degradation.ts';
 
@@ -53,6 +53,8 @@ export interface PrefetchDeps {
   searcher?: (query: string) => Promise<SearchResult[]>;
   /** 取消信号：入口与每段之间各查一次。 */
   signal?: AbortSignal;
+  /** 市场（缺省 cn）—— 决定联网回退的 DDG 地区码（R5-02）。 */
+  market?: 'cn' | 'hk' | 'us';
 }
 
 /** 单次 search 预抓 → 带来源标签的分节；失败/无有效条目 → 注明（不 raise）。 */
@@ -107,10 +109,15 @@ async function twitterSection(client: BillionsClient, ticker: string): Promise<s
 async function webSearchSection(
   searcher: (query: string) => Promise<SearchResult[]>,
   ticker: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   try {
-    return summarizeResults(await searcher(QUERY_TEMPLATES['web'].replace('{}', ticker)));
+    // R5-07:回退检索也挂在取消信号上 —— body 卡住时不再阻塞信息面分析师。
+    return summarizeResults(
+      await raceAbort(searcher(QUERY_TEMPLATES['web'].replace('{}', ticker)), signal),
+    );
   } catch (exc) {
+    if (isAbortError(exc)) throw exc; // 取消不是失败，不吞成占位文本
     warn(`联网搜索失败（${ticker}）: ${excMsg(exc)}`);
     return searchFailureText(excMsg(exc));
   }
@@ -164,10 +171,10 @@ export async function prefetchMaterials(ticker: string, deps: PrefetchDeps = {})
     throwIfAborted(signal); // 并发段结束就看一眼：取消后不再发联网回退请求
   }
   let foundContent = sections.some((s) => s.includes('检索结果】'));
-  const searcher = deps.searcher ?? defaultSearcher();
+  const searcher = deps.searcher ?? defaultSearcher(ddgRegionForMarket(deps.market ?? 'cn'));
   if (!foundContent && webOn) {
     throwIfAborted(signal);
-    const webSection = await webSearchSection(searcher, ticker);
+    const webSection = await webSearchSection(searcher, ticker, signal);
     sections.push(webSection);
     foundContent = webSection.startsWith('【联网搜索结果】');
   }

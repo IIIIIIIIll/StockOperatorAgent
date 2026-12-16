@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
     collectCalls: [] as string[],
     keepAliveStarts: 0,
     keepAliveStops: 0,
+    runGate: null as Promise<void> | null,
     emit(e: unknown) {
       for (const fn of [...listeners]) fn(e);
     },
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => {
     },
     async run(ticker: string, opts?: Record<string, unknown>) {
       state.runs.push({ ticker, opts });
+      if (state.runGate) await state.runGate;
       return undefined;
     },
     abort() {},
@@ -152,6 +154,7 @@ describe('useAnalysis', () => {
     h.state.collectCalls.length = 0;
     h.state.keepAliveStarts = 0;
     h.state.keepAliveStops = 0;
+    h.state.runGate = null;
   });
   afterEach(() => __resetAppState());
 
@@ -227,16 +230,31 @@ describe('useAnalysis', () => {
   });
 
   it('cancel 复位运行态且不改写正文（取消≠失败）', async () => {
+    // R5-18：必须用 deferred runner 卡住 start —— 旧测试 mock runner 立即 resolve，
+    // await start() 已结束后再 cancel() 被 `if (!running) return` 跳过（假绿）。
+    const gate = Promise.withResolvers<void>();
+    h.state.runGate = gate.promise;
     const { api } = mount();
     await flush();
-    await act(async () => {
-      await api().start('600036', 'cn');
+    let started!: Promise<void>;
+    act(() => {
+      started = api().start('600036', 'cn');
     });
+    await vi.waitFor(() => expect(h.state.runs).toHaveLength(1));
     await flush();
+    expect(api().running).toBe(true);
+
     act(() => api().cancel());
     await flush();
     expect(api().running).toBe(false);
-    expect(api().error).toBeNull();
+    expect(api().error).toBe('已取消分析');
+
+    gate.resolve();
+    await act(async () => {
+      await started;
+    });
+    await flush();
+    expect(api().running).toBe(false);
   });
 
   it('onSettingsChange 落到快照并持久化（转发给控制器）', async () => {

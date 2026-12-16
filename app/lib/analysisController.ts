@@ -266,11 +266,21 @@ export class AnalysisController {
 
   /** 释放控制器持有的 runner 订阅与计时器(hook 卸载时调用)。
    *  幂等;之后再次 subscribe() 会重新接上 runner(Fast Refresh/StrictMode
-   *  effect 重跑时同一实例仍可继续消费事件)。 */
+   *  effect 重跑时同一实例仍可继续消费事件)。
+   *  R5-04:卸载时有在飞运行 → 作废本代并中止/收尾，不留 running 卡 true、
+   *  保活不停、看门狗已清而重挂后无人重 arm 的孤儿。 */
   dispose(): void {
     this.runnerUnsub?.();
     this.runnerUnsub = null;
-    this.watchdog.clear();
+    if (this.st.running) {
+      this.runSeq += 1;
+      this.runAbort?.abort();
+      this.deps.runner.abort?.();
+      this.finishRun();
+      this.notifier.notify();
+    } else {
+      this.watchdog.clear();
+    }
     this.notifier.clear();
   }
 
@@ -566,22 +576,22 @@ export class AnalysisController {
     // 前台服务保活:分析分钟级,切后台/锁屏保持进程前台;结束在 finally 停止
     d.keepAliveStart(`正在分析 ${nt}`, 'AI 分析进行中,可切到后台等待完成');
     try {
-      // R4-12:native 冷启动首次点击可能早于 bootstrap 完成 —— 先等待与
-      // bootstrap 共用的 storeReady + injectDeviceStore,再采集(否则
-      // collectForDevice 报「store 未注入」;storeReady 失败后也可重试)。
-      if (d.platform !== 'web') {
-        try {
-          await this.ensureStoreReady();
-        } catch (err) {
-          if (seq !== this.runSeq) return;
-          const msg = describeError(err);
-          d.log.error(`启动前置失败:${msg}`);
-          s.error = `启动失败:${msg}`;
-          this.notifier.notify();
-          return;
-        }
-        if (this.timedOut || seq !== this.runSeq) return;
+      // R4-12 / R5-05:每次 collect 前无条件等待与 bootstrap 共用的 storeReady
+      // (+ native 设备注入由 ensureStoreReady 内部按平台门控)。桌面渲染层
+      // platform === 'web'(hasDom),旧实现按 platform 跳过 → 冷启动在
+      // storeInit 返回前点击仍会绕过 storeReady。
+      try {
+        await this.ensureStoreReady();
+      } catch (err) {
+        // R5-03:看门狗已中止后的迟到拒绝不得覆盖「无任何进展」横幅。
+        if (seq !== this.runSeq || this.timedOut) return;
+        const msg = describeError(err);
+        d.log.error(`启动前置失败:${msg}`);
+        s.error = `启动失败:${msg}`;
+        this.notifier.notify();
+        return;
       }
+      if (this.timedOut || seq !== this.runSeq) return;
       // web 走同源代理(绕开 CORS;绝对 URL——SDK 的 new URL 不接受相对路径);
       // Node/真机直连。代理前缀不含 /v1(SDK 自行拼接路径)
       const proxyOrigin = globalThis.location?.origin;
@@ -677,8 +687,8 @@ export class AnalysisController {
       // 成功耗时信息。
       if (report) d.log.info(`分析结束:耗时 ${((d.nowMs() - t0) / 1000).toFixed(1)}s`);
     } catch (err) {
-      // 旧代(已取消/被新一轮取代)的异常不得写进当前会话
-      if (seq !== this.runSeq) return;
+      // 旧代(已取消/被新一轮取代)或看门狗已中止的异常不得写进当前会话（R5-03）
+      if (seq !== this.runSeq || this.timedOut) return;
       // C1:防御性兜底 —— runner 契约(error-handling.md「runner never throws past
       // event boundary」)失败信号唯一通道是 error 事件(单 banner),此处只接
       // runner.run 之外的意外异常(intel/client 组装等),非第二横幅来源。

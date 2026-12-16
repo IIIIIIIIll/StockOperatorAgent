@@ -101,9 +101,10 @@ paths:
   08-29 由 Expo 模板钉版 `~6.0.3` 刻意升到 7(实证 app tsc 0 error、
   expo export ✓、web E2E ✓),故 `expo install --check` 会长期报 typescript
   版本不符,属**预期告警,勿「修」**;Expo 真要求 6.x 时应连 tsconfig 一起回退。
-  两套 tsconfig 仍互不通用(根走 ES2024 + DOM + types:node,app 走 react-native
-  customConditions),故 CI 的 app 编译门由 release.yml expo export 兜底
-  (见 ci.yml 顶部 R5 注释)。
+  三套 tsconfig 互不通用(根走 ES2024 + DOM + types:node,app 走 react-native
+  customConditions,tools 独立);`npm run typecheck` 已顺序跑根 + app + tools
+  三个 `tsc --noEmit`,CI/release 另保留独立的 app `npx tsc --noEmit` 与
+  expo export 兜底。
 - **CJS 边界**:proxies.cjs / logs-server.cjs 用 CJS(metro.config.js 是 CJS,
   server.mjs 是 ESM,两者都能 require);proxies.cjs `require('../../src/*.ts')`
   依赖 Node `--experimental-strip-types`(node ≥23.6 默认开启)。

@@ -1,7 +1,7 @@
 // LLM 可达性响应的错误分类单测 —— 401/403 分流(代理拒绝 vs 上游认证失败)与
 // 上游错误体透传。2026-11-04 实证:代理 SSRF 拒绝曾与 key 错误合流成
 // 「认证失败 —— 检查 API Key」,用户无法区分「key 错」和「请求没发出去」。
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   classifyChatResponse,
   llmBaseUrlError,
@@ -163,6 +163,62 @@ describe('classifyChatResponse · 401/403 分流', () => {
     );
     expect(r.ok).toBe(false);
     expect(r.message).toContain('/v1');
+  });
+
+  it('R5-16:200 合法 JSON 但无 choices（{} / error 对象）→ ok:false', async () => {
+    for (const body of [{}, { error: { message: 'bad' } }, { choices: [] }]) {
+      const r = await classifyChatResponse(json(200, body), 'ark.example.com', CFG.model, 5);
+      expect(r.ok).toBe(false);
+      expect(r.message).toContain('choices');
+    }
+  });
+});
+
+describe('R5-17:probe 超时（请求与响应体）', () => {
+  it('probe 两次请求均挂起 → 各 20s 超时后返回 ok:false，不永久 checking', async () => {
+    vi.useFakeTimers();
+    const orig = globalThis.fetch;
+    try {
+      const calls: Array<RequestInit | undefined> = [];
+      globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
+        calls.push(init);
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }) as unknown as typeof fetch;
+      const p = probeLlmReachability(CFG);
+      await vi.advanceTimersByTimeAsync(20_000); // 代理 fetch 超时
+      await vi.advanceTimersByTimeAsync(20_000); // 直连 fetch 超时
+      const r = await p;
+      expect(r.ok).toBe(false);
+      expect(r.message).toContain('LLM 请求超时(20s)');
+      expect(calls[0]?.signal?.aborted).toBe(true);
+    } finally {
+      globalThis.fetch = orig;
+      vi.useRealTimers();
+    }
+  });
+
+  it('200 响应体卡住 → 20s 响应体读取超时返回 ok:false', async () => {
+    vi.useFakeTimers();
+    const orig = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response(new ReadableStream({ start() {} }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })) as unknown as typeof fetch;
+      const p = probeLlmReachability(CFG);
+      const assertion = expect(p).resolves.toMatchObject({
+        ok: false,
+        message: 'LLM 响应体读取超时(20s)',
+      });
+      await vi.advanceTimersByTimeAsync(20_000);
+      await assertion;
+    } finally {
+      globalThis.fetch = orig;
+      vi.useRealTimers();
+    }
   });
 });
 
