@@ -79,6 +79,9 @@ export const LEAVES: RegExp[] = [
   // 数值上零变化(归null → 仍归 null);变化的是“为什么是 null”从沉默变成有据。
   /^src\/fsWrite\.ts$/,
   /^src\/idbUtil\.ts$/,
+  // 2026-12-16:HTML 实体解码泵（零策略文本工具）—— 为打破 webSearch ↔
+  // googleNews 循环依赖而单独成模块，与 format/timeout 同属叶子。
+  /^src\/htmlEntities\.ts$/,
 ];
 
 /** FR → 实现面种子模块。
@@ -95,7 +98,7 @@ export const SEEDS: Record<string, string[]> = {
   FR1: ['src/market.ts', 'app/lib/startGuards.ts'],
   FR2: [
     'src/applyCollected.ts', 'src/collector.ts', 'src/eastmoney/f10Client.ts', 'src/eastmoney/klineClient.ts',
-    'src/news/googleNews.ts', 'src/tdx/deviceCollect.ts', 'src/tdx/f10Client.ts', 'src/tdx/quoteClient.ts',
+    'src/news/bingNews.ts', 'src/news/googleNews.ts', 'src/tdx/deviceCollect.ts', 'src/tdx/f10Client.ts', 'src/tdx/quoteClient.ts',
     'src/tdx/xdxr.ts', 'src/webCollect.ts', 'src/yahoo/applyYahooCollectedToStore.ts',
     'src/yahoo/deviceYahooCollect.ts', 'src/yahoo/quoteSummary.ts', 'src/yahoo/webYahooCollect.ts',
     'src/yahoo/yahooClient.ts', 'app/lib/collectorSelection.ts',

@@ -330,6 +330,97 @@ describe('R5-02: prefetch 联网回退按市场传 DDG region', () => {
   });
 });
 
+describe('免 key 搜索链回退（DDG 403 → Google News RSS → Bing News RSS）', () => {
+  const GNEWS_RSS = `<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>招商银行中期分红 - 证券时报</title><link>https://news.google.com/rss/articles/AAA</link><pubDate>Tue, 16 Dec 2026 01:00:00 GMT</pubDate><source>证券时报</source></item>
+</channel></rss>`;
+  const BING_RSS = `<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>招商银行融资余额最新数据</title><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fstock.10jqka.com.cn%2fa.html</link><description>融资余额 93.69 亿元</description><pubDate>Tue, 01 Dec 2026 12:50:00 GMT</pubDate></item>
+</channel></rss>`;
+
+  function stubFetchByHost(routes: Record<string, () => Response>): void {
+    vi.stubGlobal(
+      'fetch',
+      (async (url: unknown) => {
+        const u = String(url);
+        for (const [needle, make] of Object.entries(routes)) {
+          if (u.includes(needle)) return make();
+        }
+        return new Response('blocked', { status: 403 });
+      }) as unknown as typeof fetch,
+    );
+  }
+
+  it('DDG 403 后回退 Google News RSS：结果映射为本地区搜结果', async () => {
+    stubFetchByHost({
+      'news.google.com': () => new Response(GNEWS_RSS, { status: 200 }),
+    });
+    try {
+      const results = await ddgSearcher('招商银行 最新新闻');
+      expect(results).toEqual([
+        {
+          title: '招商银行中期分红',
+          link: 'https://news.google.com/rss/articles/AAA',
+          snippet: '来源：证券时报',
+          date: '2026-12-16',
+        },
+      ]);
+      expect(results).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('回退保留市场 region：hk-tc/us-en → Google News 本地化参数', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (async (url: unknown) => {
+      const u = String(url);
+      if (u.includes('news.google.com')) {
+        urls.push(u);
+        return new Response(GNEWS_RSS, { status: 200 });
+      }
+      return new Response('blocked', { status: 403 });
+    }) as unknown as typeof fetch);
+    try {
+      await ddgSearcher('0700.HK', 'hk-tc');
+      await ddgSearcher('AAPL', 'us-en');
+      expect(urls[0]).toContain('hl=zh-HK');
+      expect(urls[1]).toContain('hl=en-US');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('Google News 也失败 → 回退 Bing News RSS（链接解码/摘要可用）', async () => {
+    stubFetchByHost({
+      'news.google.com': () => new Response('blocked', { status: 403 }),
+      'bing.com/news': () => new Response(BING_RSS, { status: 200 }),
+    });
+    try {
+      const results = await ddgSearcher('招商银行 最新新闻');
+      expect(results).toEqual([
+        {
+          title: '招商银行融资余额最新数据',
+          link: 'https://stock.10jqka.com.cn/a.html',
+          snippet: '融资余额 93.69 亿元',
+          date: '2026-12-01',
+        },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('全部来源失败 → 抛汇总错误（含各源原因）', async () => {
+    stubFetchByHost({});
+    try {
+      await expect(ddgSearcher('招商银行')).rejects.toThrow(/联网搜索全部来源失败：.*DuckDuckGo HTTP 403.*Google News HTTP 403.*Bing News HTTP 403/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('web_search 上限可配置(CR-24)', () => {
   it('能力开关注入的 maxCalls 生效(面板/环境配置路径)', async () => {
     const base = fromEnv();

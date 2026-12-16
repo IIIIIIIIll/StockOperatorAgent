@@ -38,17 +38,23 @@ describe('webSearch 直连单请求超时(C6:每请求 20s,非全链)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('ddgSearcher html 端点挂起 → 20s abort → 「DuckDuckGo 请求超时(20s)」', async () => {
+  it('ddgSearcher html 端点挂起 → 20s abort → 汇总错误含「DuckDuckGo 请求超时(20s)」', async () => {
     vi.useFakeTimers();
-    const { fn, calls } = hangingFetch();
+    const calls: RecordedCall[] = [];
+    let n = 0;
+    const fn = (async (url: unknown, init?: RequestInit) => {
+      n += 1;
+      calls.push({ url: String(url), signal: init?.signal });
+      if (n === 1) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return new Response('blocked', { status: 403 }); // 后续免 key 回退均快速失败
+    }) as unknown as typeof fetch;
     vi.stubGlobal('fetch', fn);
     const p = ddgSearcher('招行业绩');
-    const assertion = expect(p).rejects.toMatchObject({
-      name: 'YahooApiError',
-      code: 'timeout',
-      status_code: null,
-      message: 'DuckDuckGo 请求超时(20s)',
-    });
+    const assertion = expect(p).rejects.toThrow(/联网搜索全部来源失败：.*DuckDuckGo 请求超时\(20s\)/);
     await vi.advanceTimersByTimeAsync(20_000);
     await assertion;
     expect(calls[0].signal?.aborted).toBe(true); // 被 abort,非等回调竞速
@@ -81,12 +87,22 @@ describe('webSearch 直连单请求超时(C6:每请求 20s,非全链)', () => {
   it('html 反爬异常页(无结果)→ news.js 回退:vqd 请求挂起同样 20s 上界', async () => {
     vi.useFakeTimers();
     // 首个请求(html 端点)回无 result__a 的反爬页 → parseDdgHtml 空 → 回退链
-    const { fn, calls } = hangingFetch(
-      () => new Response('<html><body>anomaly captcha</body></html>', { status: 200 }),
-    );
+    const calls: RecordedCall[] = [];
+    let n = 0;
+    const fn = (async (url: unknown, init?: RequestInit) => {
+      n += 1;
+      calls.push({ url: String(url), signal: init?.signal });
+      if (n === 1) return new Response('<html><body>anomaly captcha</body></html>', { status: 200 });
+      if (n === 2) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return new Response('blocked', { status: 403 });
+    }) as unknown as typeof fetch;
     vi.stubGlobal('fetch', fn);
     const p = ddgSearcher('招行业绩');
-    const assertion = expect(p).rejects.toMatchObject({ message: 'DuckDuckGo 请求超时(20s)' });
+    const assertion = expect(p).rejects.toThrow(/DuckDuckGo 请求超时\(20s\)/);
     await vi.advanceTimersByTimeAsync(20_000);
     await assertion;
     expect(calls[1]?.url).toContain('https://duckduckgo.com/?q='); // 第二跳 = fetchVqd
@@ -103,13 +119,16 @@ describe('webSearch 直连单请求超时(C6:每请求 20s,非全链)', () => {
       calls.push({ url: u, signal: init?.signal });
       if (n === 1) return new Response('<html><body>anomaly</body></html>', { status: 200 }); // 反爬页 → 回退
       if (n === 2) return new Response('<script>vqd="tok-1";</script>', { status: 200 }); // vqd 命中
-      return await new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
-      });
+      if (n === 3) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return new Response('blocked', { status: 403 });
     }) as unknown as typeof fetch;
     vi.stubGlobal('fetch', fn);
     const p = ddgSearcher('招行业绩');
-    const assertion = expect(p).rejects.toMatchObject({ message: 'DuckDuckGo 请求超时(20s)' });
+    const assertion = expect(p).rejects.toThrow(/DuckDuckGo 请求超时\(20s\)/);
     await vi.advanceTimersByTimeAsync(20_000);
     await assertion;
     expect(calls[2]?.url).toContain('https://duckduckgo.com/news.js'); // 第三跳 = news.js JSON
@@ -118,12 +137,17 @@ describe('webSearch 直连单请求超时(C6:每请求 20s,非全链)', () => {
 
   it('R5-07:DDG html 响应头到达但 body 卡住 → 20s 响应体读取超时', async () => {
     vi.useFakeTimers();
+    let n = 0;
     vi.stubGlobal(
       'fetch',
-      (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as unknown as typeof fetch,
+      (async () => {
+        n += 1;
+        if (n === 1) return new Response(new ReadableStream({ start() {} }), { status: 200 });
+        return new Response('blocked', { status: 403 });
+      }) as unknown as typeof fetch,
     );
     const p = ddgSearcher('招行业绩');
-    const assertion = expect(p).rejects.toMatchObject({ message: 'DuckDuckGo 响应体读取超时(20s)' });
+    const assertion = expect(p).rejects.toThrow(/DuckDuckGo 响应体读取超时\(20s\)/);
     await vi.advanceTimersByTimeAsync(20_000);
     await assertion;
   });

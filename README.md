@@ -35,7 +35,7 @@ cd app && npm install     # web 应用（Expo / React Native Web）
      关闭。
    - 可选：`BILLIONS_API_KEY`（亿信 Fin 开放平台）启用公告/研报/新闻/推特检索与
      自然语言金融问数；未配置时亿信能力关闭、信息面分析师自动经免费联网搜索
-     （DuckDuckGo）兜底；`BILLIONS_*_DISABLED` 独立关闭各能力，
+     （免 key 搜索链：DuckDuckGo → Google News RSS → Bing News RSS）兜底；`BILLIONS_*_DISABLED` 独立关闭各能力，
      `BILLIONS_*_MAX_CALLS` 限制每次分析的调用上限。
    - 所有密钥与能力开关、亿信调用上限均在侧边栏「设置」面板修改，保存即生效。
 2. 运行 web 应用（生产，默认 `http://localhost:8090`，仅监听回环）：
@@ -92,11 +92,12 @@ npm test && npm run typecheck   # vitest 全绿 + 三套 tsconfig tsc --noEmit
 - **亿信 Fin（可选）**：`src/billionsClient.ts` REST 薄包装——公告/研报/新闻/
   推特检索（信息面分析师预抓 + agent 的 LLM 工具）+ 自然语言金融问数（采集数据
   的「亿信金融数据库」段）。`BILLIONS_API_KEY` 为主闸（web 端在设置面板填写），
-  未配置时全部关闭；信息面分析师自动回退免费联网搜索（DuckDuckGo，免 key）预抓
+  未配置时全部关闭；信息面分析师自动回退免费联网搜索（免 key 搜索链）预抓
   素材——亿信优先、联网兜底，双失败才产出「未检索到素材」占位报告（web 端经
   同源 `/web-search` 代理）。
 - **联网搜索**：`src/webSearch.ts`——Tavily（有 key 时优先）→ DuckDuckGo
-  html/news.js 双端点回退；信息面分析师的 `web_search` 工具与预抓兜底共用。
+  html/news.js → Google News RSS（cn/hk/us 本地化）→ Bing News RSS 免 key 回退链；
+  信息面分析师的 `web_search` 工具与预抓兜底共用。
 - **北交所 / akshare**：明确不支持（用户决策 08-13）。BJ 代码（4/8 前缀）在
   UI 入口明确提示不支持而非静默 NaN。
 - **字段缺失语义**：pytdx 无数据的字段（量比/5分钟涨跌/动量/毛利率等）输出

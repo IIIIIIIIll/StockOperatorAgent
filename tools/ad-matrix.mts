@@ -385,10 +385,9 @@ export const MATRIX_2026_11_28_R2U: DesignMatrix = {
 export const ADJUDICATED_ABSENT: Record<string, string> = {
   'FR3×DP2': 'composeYahoo* → quoteSummary 的 rawNum/rec/str 是载荷解析工具(机制),不是 DP2 的决策(§12.16 三人改判)',
   'FR11×DP6': 'e907369 之后只剩 sanitizeLlmValue + llmBaseUrlError 两个零策略工具 import(纯文本净化 / 一条正则);传输实现已搬进 DP6。与 decodeEntities / fetchWithTimeout / fmtDate 同族 —— 值/工具不是决策(§12.33)',
-  'FR6×DP2': '仅 yahooClient.fetchWithTimeout 一个无策略 wrapper;实证据句「零 import」已在 §12.15 更正',
+  'FR6×DP2': 'webSearch 的免 key 回退链直接调用 news/googleNews.ts 与 news/bingNews.ts（纯 HTTP+解析适配，不落库不决策），加 yahooClient.fetchWithTimeout 一个无策略 wrapper（§12.15 已更正）',
   'FR9×DP2': 'useAnalysis 选好 collector 再注入 —— 调用方接线(§12.13 排除条款)',
   'FR11×DP2': '设置不读采集;反向也是多记(§12.13,3:0)',
-  'FR2×DP6': 'googleNews → webSearch.decodeEntities 是零策略文本工具,与 LEAVES 同类',
   'FR9×DP6': '使用方造好值再注入 —— 装配接线(useAnalysis 造 BillionsClient;2026-11-29 §12.32 新增 App.tsx 注入 probeLlmReachability,同为装配面而非展示决策)',
   // 2026-11-29:FR3×DP9 / FR4×DP9 已删 —— `src/format.ts` 改归 LEAVES,不再产生格子。
   'FR6×DP10': '**旧证据是假的**(§12.15 写「四个种子对 progress 零引用」,而 toolLoop.ts:10 值 import safeProgress)。判决仍成立:进度上报是注入的下沉口,DP10 是机制且无 owner',

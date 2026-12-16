@@ -86,7 +86,8 @@ src/env.ts envValue(name)           typeof-process guard, single read point
   `upstream.body` chunk-wise — never `await upstream.text()` (buffering kills
   streaming). Body cap `MAX_BODY_BYTES` = 1MB (raised from 64KB 2026-08-16: real
   terminal-review payload >64KB hit 413). `/tdx-collect`: single-flight mutex +
-  45s timeout (504 early, lock held until settle). `/web-search`: DDG, q non-empty
+  45s timeout (504 early, lock held until settle). `/web-search`: 免 key 搜索链
+  (DDG html/news.js → Google News RSS → Bing News RSS), q non-empty
   <=200 chars, no control chars, 20s timeout.
 - **Logs**: `POST /logs` handled by `app/lib/logs-server.cjs` (one file, both
   entrances) -> appends `<repo>/logs/soa-ts.log`. See [logging.md](./logging.md).

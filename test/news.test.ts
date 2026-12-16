@@ -93,6 +93,9 @@ describe('查询串 / URL / 日期', () => {
     expect(hk).toContain('ceid=HK:zh-Hant');
     expect(hk).toContain(encodeURIComponent('"0700.HK"'));
     expect(googleNewsUrl('AAPL', 'us')).toContain('hl=en-US');
+    const cn = googleNewsUrl('"600036"', 'cn');
+    expect(cn).toContain('hl=zh-CN');
+    expect(cn).toContain('ceid=CN:zh-Hans');
   });
 
   it('newsDate：RFC822 → YYYY-MM-DD；不可解析 → ""（不猜）', () => {

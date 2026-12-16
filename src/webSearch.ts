@@ -9,7 +9,12 @@ import { envValue } from './env.ts';
 import { getCapabilitySwitches, WEB_SEARCH_DEFAULT_MAX_CALLS } from './switches.ts';
 import type { ToolLike } from './toolLoop.ts';
 import { fetchWithTimeout, readBodyWithTimeout } from './yahoo/yahooClient.ts';
+import { decodeEntities } from './htmlEntities.ts';
+import { fetchGoogleNews, newsDate } from './news/googleNews.ts';
+import { fetchBingNews } from './news/bingNews.ts';
 import { searchFailureText } from './degradation.ts';
+
+export { decodeEntities } from './htmlEntities.ts';
 
 /** 直连出网单请求超时(C6):20s/请求(html → vqd → news.js 最坏串行 3 请求,
  *  全链上界 ~60s 仍有界);量级对齐 server /web-search 的整体 20s race
@@ -144,21 +149,6 @@ export function defaultSearcher(region: string = DDG_DEFAULT_REGION): (query: st
 
 // ─── DuckDuckGo(免 key;html 端点,对齐 Python ddgs 的 cn-zh 语义) ──────────
 
-/** HTML 实体解码(无 DOM 依赖,浏览器/RN/Node 通用)。 */
-export function decodeEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&ndash;/g, '–')
-    .replace(/&mdash;/g, '—')
-    .replace(/&hellip;/g, '…')
-    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)));
-}
-
 /** 去 HTML 标签 + 解码实体。 */
 export function stripTags(html: string): string {
   return decodeEntities(html.replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
@@ -237,25 +227,86 @@ async function ddgNewsSearcher(query: string, _fetch: typeof fetch = fetch, regi
   return results;
 }
 
-/** DuckDuckGo 查询(免 key;region cn-zh 对齐 Python ddgs)：html 端点优先，
- * 被反爬拦截（异常页无 result__a）→ 回退 vqd + news.js JSON API。 */
+/** 地区码 → 新闻 RSS 市场（cn-zh/hk-tc/us-en）。 */
+function marketForRegion(region: string): 'cn' | 'hk' | 'us' {
+  if (region === 'hk-tc') return 'hk';
+  if (region === 'us-en') return 'us';
+  return 'cn';
+}
+
+/** 免 key 新闻 RSS 回退（Google News）：NewsItem → SearchResult。 */
+async function googleNewsSearcher(query: string, region: string): Promise<SearchResult[]> {
+  const items = await fetchGoogleNews(query, marketForRegion(region), { limit: 5 });
+  if (!items.length) throw new Error('Google News 无返回结果');
+  return items.map((item) => {
+    const date = newsDate(item.published);
+    return {
+      title: item.title,
+      link: item.link,
+      snippet: item.source ? `来源：${item.source}` : '',
+      ...(date ? { date } : {}),
+    };
+  });
+}
+
+/** 第二层免 key 新闻 RSS 回退（Bing News）。 */
+async function bingNewsSearcher(query: string): Promise<SearchResult[]> {
+  const items = await fetchBingNews(query);
+  if (!items.length) throw new Error('Bing News 无返回结果');
+  return items.map((item) => {
+    const date = newsDate(item.published);
+    return {
+      title: item.title,
+      link: item.link,
+      snippet: item.snippet,
+      ...(date ? { date } : {}),
+    };
+  });
+}
+
+/** 免 key 联网搜索链：DDG html → DDG news.js → Google News RSS → Bing News RSS。
+ *  任一源成功即返回；全部失败才抛（汇总各源原因，便于定位是 403/超时/空结果）。
+ *  背景（2026-12-16）：DDG 对数据中机/部分出口 IP 全端点 403，单源不可靠 →
+ *  新闻 RSS 免 key 且实测可用（cn/hk/us 均返回相关新闻），作为稳定兵底。 */
 export async function ddgSearcher(query: string, region: string = DDG_DEFAULT_REGION): Promise<SearchResult[]> {
-  const params = new URLSearchParams({ q: query, kl: region });
-  const resp = await fetchWithTimeout(
-    fetch,
-    'https://html.duckduckgo.com/html/',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString(),
-    },
-    FETCH_TIMEOUT_MS,
-    'DuckDuckGo',
-  );
-  if (!resp.ok) throw new Error(`DuckDuckGo HTTP ${resp.status}`);
-  const results = parseDdgHtml(await readBodyWithTimeout(() => resp.text(), FETCH_TIMEOUT_MS, 'DuckDuckGo'));
-  if (!results.length) return ddgNewsSearcher(query, fetch, region); // 反爬异常页 → news.js 回退
-  return results;
+  const errors: string[] = [];
+  const msgOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  try {
+    const params = new URLSearchParams({ q: query, kl: region });
+    const resp = await fetchWithTimeout(
+      fetch,
+      'https://html.duckduckgo.com/html/',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+      },
+      FETCH_TIMEOUT_MS,
+      'DuckDuckGo',
+    );
+    if (!resp.ok) throw new Error(`DuckDuckGo HTTP ${resp.status}`);
+    const results = parseDdgHtml(await readBodyWithTimeout(() => resp.text(), FETCH_TIMEOUT_MS, 'DuckDuckGo'));
+    if (results.length) return results;
+    errors.push('DuckDuckGo 无返回结果');
+  } catch (err) {
+    errors.push(msgOf(err));
+  }
+  try {
+    return await ddgNewsSearcher(query, fetch, region); // 反爬异常页 → news.js 回退
+  } catch (err) {
+    errors.push(msgOf(err));
+  }
+  try {
+    return await googleNewsSearcher(query, region);
+  } catch (err) {
+    errors.push(msgOf(err));
+  }
+  try {
+    return await bingNewsSearcher(query);
+  } catch (err) {
+    errors.push(msgOf(err));
+  }
+  throw new Error(`联网搜索全部来源失败：${errors.join('；')}`);
 }
 
 /** web_search 工具 OpenAI function description（对齐 Python make_web_search_tool docstring）。 */

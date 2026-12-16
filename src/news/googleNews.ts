@@ -11,7 +11,7 @@
 // RN(Hermes)无 DOMParser,RSS 结构又足够规整(仅 <item> 展开)。
 import { fetchWithTimeout, readBodyWithTimeout } from '../yahoo/yahooClient.ts';
 import { marketInfo, type Market } from '../market.ts';
-import { decodeEntities } from '../webSearch.ts';
+import { decodeEntities } from '../htmlEntities.ts';
 
 /** 直连出网单请求超时（量级对齐 webSearch 的 20s;RSS 单请求,无串行链）。 */
 const NEWS_TIMEOUT_MS = 20_000;
@@ -33,9 +33,11 @@ export interface NewsItem {
   source: string;
 }
 
-/** 市场 → Google News 本地化参数（hk 中文版 / us 英文版）。 */
+/** 市场 → Google News 本地化参数（cn 简体 / hk 繁体 / us 英文）。 */
 function localeOf(market: Market): string {
-  return market === 'hk' ? 'hl=zh-HK&gl=HK&ceid=HK:zh-Hant' : 'hl=en-US&gl=US&ceid=US:en';
+  if (market === 'hk') return 'hl=zh-HK&gl=HK&ceid=HK:zh-Hant';
+  if (market === 'cn') return 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans';
+  return 'hl=en-US&gl=US&ceid=US:en';
 }
 
 /** 查询串：代码 + 公司名（有名字时 OR 并联，覆盖「0700.HK」与公司名两种写法）。
