@@ -254,7 +254,7 @@ jobs:
           # (→ child.mjs 的 '../app/server.mjs'、'../src/*' 才成立)。
           root=dist/linux-unpacked/resources
           missing=0
-          for f in app/main.mjs app/child.mjs app/preload.cjs app/server.mjs \
+          for f in app/main.mjs app/child.mjs app/preload.cjs app/settings-key.mjs app/server.mjs \
                    app/lib/proxies.cjs app/lib/logs-server.cjs app/dist/index.html \
                    src/store-node.ts src/store.ts package.json \
                    node_modules/@langchain/core/package.json; do

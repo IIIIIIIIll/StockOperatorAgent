@@ -28,6 +28,7 @@ files:
   - main.mjs
   - preload.cjs
   - child.mjs
+  - settings-key.mjs
   - from: ../app
     to: .
     filter:

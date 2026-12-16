@@ -128,6 +128,13 @@ describe('desktop settings key load/create (R5-01/R5-09)', () => {
     expect(main).toMatch(/reason:\s*settingsKeyReason/);
   });
 
+  it('打包配置与发布烟测都包含 settings-key.mjs（防再次漏打包）', () => {
+    const builder = readFileSync('desktop/electron-builder.yml', 'utf8');
+    expect(builder).toMatch(/^\s*-\s*settings-key\.mjs\s*$/m);
+    const workflow = readFileSync('.github/workflows/release.yml', 'utf8');
+    expect(workflow).toContain('app/settings-key.mjs');
+  });
+
   it('isSettingsEnvelope 区分加密信封与明文 JSON', () => {
     expect(isSettingsEnvelope('{"soa_enc":"aes-256-gcm","v":1}')).toBe(true);
     expect(isSettingsEnvelope('  {"soa_enc": "aes-256-gcm"}')).toBe(true);
