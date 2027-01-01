@@ -15,5 +15,10 @@
   "devDependencies": {
     "electron": "^45.2.3",
     "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <=11.0.7": "^11.0.33",
+    "semver@>=7.0.0 <=7.8.5": "^7.8.6",
+    "tar@<=8.2.0": "^8.2.4"
   }
 }
